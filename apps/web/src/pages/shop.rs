@@ -1,0 +1,179 @@
+use leptos::{ev::SubmitEvent, html, prelude::*, task::spawn_local};
+use leptos_router::hooks::use_params_map;
+use serde_json::json;
+
+use super::{ErrorLine, Notice, Photo};
+use crate::{api, money};
+
+const MAX_PHOTO_BYTES: f64 = 5.0 * 1024.0 * 1024.0;
+
+#[component]
+pub fn ShopPage() -> impl IntoView {
+    let params = use_params_map();
+    let shop_id = move || params.read().get("id").unwrap_or_default();
+    let shop = LocalResource::new(move || {
+        let id = shop_id();
+        async move { api::get::<api::Shop>(&format!("/shops/{id}")).await }
+    });
+    let products = LocalResource::new(move || {
+        let id = shop_id();
+        async move { api::get::<Vec<api::Product>>(&format!("/shops/{id}/products")).await }
+    });
+    let changed = Callback::new(move |()| products.refetch());
+
+    view! {
+        <section>
+            {move || match shop.get() {
+                None => view! { <Notice>"Loading shop…"</Notice> }.into_any(),
+                Some(Err(e)) if e.status == 401 => view! {
+                    <p class="notice">"Please " <a href="/login">"log in"</a> " to manage this shop."</p>
+                }.into_any(),
+                Some(Err(e)) => view! { <ErrorLine message=e.message/> }.into_any(),
+                Some(Ok(s)) => view! {
+                    <h1>{s.name}</h1>
+                    <p class="muted">"Your role: " {s.role}</p>
+                    <AddProduct shop_id=shop_id() changed=changed/>
+                    <h2>"Products"</h2>
+                    {move || match products.get() {
+                        None => view! { <Notice>"Loading products…"</Notice> }.into_any(),
+                        Some(Err(e)) => view! { <ErrorLine message=e.message/> }.into_any(),
+                        Some(Ok(list)) if list.is_empty() => {
+                            view! { <Notice>"No products yet. Add your first one above."</Notice> }.into_any()
+                        }
+                        Some(Ok(list)) => view! {
+                            <ul class="grid">
+                                {list.into_iter().map(|p| view! {
+                                    <ProductCard shop_id=shop_id() product=p changed=changed/>
+                                }).collect_view()}
+                            </ul>
+                        }.into_any(),
+                    }}
+                }.into_any(),
+            }}
+        </section>
+    }
+}
+
+#[component]
+fn AddProduct(shop_id: String, changed: Callback<()>) -> impl IntoView {
+    let title = RwSignal::new(String::new());
+    let price = RwSignal::new(String::new());
+    let description = RwSignal::new(String::new());
+    let path = format!("/shops/{shop_id}/products");
+    let add = Action::new_local(move |(t, p, d): &(String, String, String)| {
+        let (path, t, p, d) = (path.clone(), t.clone(), p.clone(), d.clone());
+        async move {
+            let Some(paise) = money::parse_rupees(&p) else {
+                return Err(api::ApiError::local("Enter a price like 450 or 450.50."));
+            };
+            let body = json!({ "title": t, "price_paise": paise, "description": d });
+            api::post::<_, api::Product>(&path, &body).await
+        }
+    });
+    Effect::new(move |_| {
+        if let Some(Ok(_)) = add.value().get() {
+            title.set(String::new());
+            price.set(String::new());
+            description.set(String::new());
+            changed.run(());
+        }
+    });
+    let on_submit = move |ev: SubmitEvent| {
+        ev.prevent_default();
+        add.dispatch((
+            title.get_untracked(),
+            price.get_untracked(),
+            description.get_untracked(),
+        ));
+    };
+
+    view! {
+        <form class="stack panel" on:submit=on_submit>
+            <h2>"Add a product"</h2>
+            <label>"Name"
+                <input required maxlength="120" placeholder="Red roses (12 stems)"
+                    prop:value=move || title.get()
+                    on:input=move |ev| title.set(event_target_value(&ev))/>
+            </label>
+            <label>"Price (₹)"
+                <input required inputmode="decimal" placeholder="450"
+                    prop:value=move || price.get()
+                    on:input=move |ev| price.set(event_target_value(&ev))/>
+            </label>
+            <label>"Description"
+                <textarea maxlength="2000" rows="3"
+                    prop:value=move || description.get()
+                    on:input=move |ev| description.set(event_target_value(&ev))></textarea>
+            </label>
+            <button type="submit" disabled=move || add.pending().get()>
+                {move || if add.pending().get() { "Adding…" } else { "Add product" }}
+            </button>
+            {move || match add.value().get() {
+                Some(Err(e)) => Some(view! { <ErrorLine message=e.message/> }),
+                _ => None,
+            }}
+        </form>
+    }
+}
+
+#[component]
+fn ProductCard(shop_id: String, product: api::Product, changed: Callback<()>) -> impl IntoView {
+    let file_input = NodeRef::<html::Input>::new();
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let base = format!("/shops/{shop_id}/products/{}", product.id);
+    let photos = product.images.len();
+
+    let upload_path = format!("{base}/images");
+    let on_file = move |_| {
+        let Some(input) = file_input.get() else {
+            return;
+        };
+        let Some(file) = input.files().and_then(|f| f.get(0)) else {
+            return;
+        };
+        if file.size() > MAX_PHOTO_BYTES {
+            error.set(Some("Photos must be 5 MB or smaller.".to_owned()));
+            input.set_value("");
+            return;
+        }
+        let path = upload_path.clone();
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match api::upload::<api::Product>(&path, file).await {
+                Ok(_) => changed.run(()),
+                Err(e) => error.set(Some(e.message)),
+            }
+            busy.set(false);
+            input.set_value("");
+        });
+    };
+    let on_delete = move |_| {
+        let path = base.clone();
+        busy.set(true);
+        spawn_local(async move {
+            match api::delete(&path).await {
+                Ok(()) => changed.run(()),
+                Err(e) => error.set(Some(e.message)),
+            }
+            busy.set(false);
+        });
+    };
+
+    view! {
+        <li class="card">
+            <Photo key=product.images.first().cloned() alt=product.title.clone()/>
+            <h3>{product.title.clone()}</h3>
+            <p class="price">{money::rupees(product.price_paise)}</p>
+            <p class="muted">{format!("{photos} of 5 photos")}</p>
+            <label class="button secondary" class:disabled={move || busy.get() || photos >= 5}>
+                {move || if busy.get() { "Working…" } else { "Add photo" }}
+                <input type="file" class="visually-hidden" accept="image/jpeg,image/png,image/webp"
+                    node_ref=file_input on:change=on_file disabled={move || busy.get() || photos >= 5} />
+            </label>
+            <button class="danger" on:click=on_delete disabled=move || busy.get()>"Delete"</button>
+            {move || error.get().map(|m| view! { <ErrorLine message=m/> })}
+        </li>
+    }
+}

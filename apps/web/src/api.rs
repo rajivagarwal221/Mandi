@@ -1,0 +1,115 @@
+//! Calls to the Mandi API on the same origin. The session cookie travels
+//! automatically, so nothing here handles tokens.
+
+use gloo_net::http::{Request, Response};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Me {
+    pub email: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Shop {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Product {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub price_paise: i64,
+    pub images: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Hit {
+    pub id: String,
+    pub title: String,
+    pub price_paise: i64,
+    pub image: Option<String>,
+}
+
+/// A failed call: the HTTP status (0 when the server couldn't be reached)
+/// and a message fit to show the person.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ApiError {
+    pub status: u16,
+    pub message: String,
+}
+
+impl ApiError {
+    pub fn local(message: &str) -> ApiError {
+        ApiError {
+            status: 0,
+            message: message.to_owned(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ErrorBody {
+    message: String,
+}
+
+fn unreachable(_: gloo_net::Error) -> ApiError {
+    ApiError::local("Can't reach Mandi. Check your connection and try again.")
+}
+
+async fn error_from(res: &Response) -> ApiError {
+    let status = res.status();
+    let message = match res.json::<ErrorBody>().await {
+        Ok(body) => body.message,
+        Err(_) => format!("Something went wrong ({status}). Try again."),
+    };
+    ApiError { status, message }
+}
+
+async fn read<T: DeserializeOwned>(res: Response) -> Result<T, ApiError> {
+    if !res.ok() {
+        return Err(error_from(&res).await);
+    }
+    res.json::<T>()
+        .await
+        .map_err(|_| ApiError::local("The server sent a reply this page doesn't understand."))
+}
+
+pub async fn get<T: DeserializeOwned>(path: &str) -> Result<T, ApiError> {
+    read(Request::get(path).send().await.map_err(unreachable)?).await
+}
+
+pub async fn post<B: Serialize, T: DeserializeOwned>(path: &str, body: &B) -> Result<T, ApiError> {
+    let req = Request::post(path).json(body).map_err(unreachable)?;
+    read(req.send().await.map_err(unreachable)?).await
+}
+
+/// For calls that answer 204 No Content (logout, delete).
+async fn no_content(req: Request) -> Result<(), ApiError> {
+    let res = req.send().await.map_err(unreachable)?;
+    if res.ok() {
+        Ok(())
+    } else {
+        Err(error_from(&res).await)
+    }
+}
+
+pub async fn logout() -> Result<(), ApiError> {
+    no_content(Request::post("/auth/logout").build().map_err(unreachable)?).await
+}
+
+pub async fn delete(path: &str) -> Result<(), ApiError> {
+    no_content(Request::delete(path).build().map_err(unreachable)?).await
+}
+
+/// Sends one photo as the multipart field `file`.
+pub async fn upload<T: DeserializeOwned>(path: &str, file: web_sys::File) -> Result<T, ApiError> {
+    let form = web_sys::FormData::new()
+        .map_err(|_| ApiError::local("This browser can't upload files."))?;
+    form.append_with_blob_and_filename("file", &file, &file.name())
+        .map_err(|_| ApiError::local("Couldn't read that file."))?;
+    let req = Request::post(path).body(form).map_err(unreachable)?;
+    read(req.send().await.map_err(unreachable)?).await
+}

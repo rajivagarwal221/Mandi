@@ -27,7 +27,7 @@ cargo run -p api
 
 The API listens on `http://127.0.0.1:8080`. Try `GET /health`, or follow the walkthrough in [docs/demo/phase-0.md](docs/demo/phase-0.md).
 
-Ports used: Postgres `5432`, Redis `6380` (not 6379, to avoid clashing with other local Redis containers), NATS `4222` and `8222`.
+Ports used: Postgres `5433` and Redis `6380` (not 5432 and 6379, to avoid clashing with other local containers), NATS `4222` and `8222`.
 
 ## Test it
 
@@ -59,3 +59,7 @@ cargo test --workspace
 | `crates/auth` | Argon2 password hashing, Redis sessions, login rate limiting. |
 | `apps/api` | The axum HTTP API. |
 | `deploy/` | Docker Compose profiles and the Postgres image. |
+
+## Phase 1: catalog
+
+Products live in MongoDB, photos in Garage, and search in Meilisearch, kept in step by the `projector` over NATS. Start with both compose profiles (`core` and `catalog`), run `deploy/garage/setup.sh` once, and build the web app with `trunk build --release` in `apps/web`. See [docs/demo/phase-1.md](docs/demo/phase-1.md).

@@ -18,8 +18,10 @@ pub enum ApiError {
     NotFound,
     Conflict(&'static str),
     Unprocessable(&'static str),
+    PayloadTooLarge(&'static str),
     UnsupportedMediaType,
     TooManyRequests,
+    ServiceUnavailable(&'static str),
     Internal,
 }
 
@@ -33,6 +35,8 @@ impl ApiError {
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::Conflict(code) => (StatusCode::CONFLICT, code),
             ApiError::Unprocessable(code) => (StatusCode::UNPROCESSABLE_ENTITY, code),
+            ApiError::PayloadTooLarge(code) => (StatusCode::PAYLOAD_TOO_LARGE, code),
+            ApiError::ServiceUnavailable(code) => (StatusCode::SERVICE_UNAVAILABLE, code),
             ApiError::UnsupportedMediaType => {
                 (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
             }
@@ -61,6 +65,16 @@ fn message(code: &str) -> &'static str {
         "invalid_body" => "The request body is missing fields or has the wrong types.",
         "unsupported_media_type" => "Send the body as JSON (Content-Type: application/json).",
         "too_many_attempts" => "Too many failed logins. Try again in 15 minutes.",
+        "invalid_title" => "Product name must be 1 to 120 characters.",
+        "description_too_long" => "Description must be at most 2000 characters.",
+        "invalid_price" => "Price must be between ₹0.01 and ₹1,00,000.",
+        "invalid_attributes" => "Up to 20 details; names 1 to 40 characters, values up to 200.",
+        "invalid_image" => "Upload a JPEG, PNG or WebP photo.",
+        "image_too_large" => "Photos must be 5 MB or smaller.",
+        "too_many_images" => "A product can have at most 5 photos.",
+        "query_too_long" => "Search for at most 200 characters.",
+        "catalog_unavailable" => "The catalog is offline right now. Try again soon.",
+        "event_publish_failed" => "Saved, but search may be out of date. Save again to retry.",
         _ => "Something went wrong on our side.",
     }
 }
@@ -93,6 +107,14 @@ impl From<RepoError> for ApiError {
 impl From<AuthError> for ApiError {
     fn from(err: AuthError) -> Self {
         tracing::error!(error = %err, "auth backend error");
+        ApiError::Internal
+    }
+}
+
+/// Engine failures in the catalog adapters (MongoDB, Garage, Meilisearch).
+impl From<anyhow::Error> for ApiError {
+    fn from(err: anyhow::Error) -> Self {
+        tracing::error!(error = %err, "catalog backend error");
         ApiError::Internal
     }
 }

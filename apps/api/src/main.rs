@@ -1,4 +1,9 @@
-use api::{AppState, config::Config, router};
+use adapters::{bus::EventBus, images::ImageStore, mongo::ProductRepo, search::SearchIndex};
+use api::{
+    AppState, Catalog,
+    config::{CatalogConfig, Config},
+    router,
+};
 use auth::{LoginLimiter, SessionStore};
 use tracing_subscriber::EnvFilter;
 
@@ -43,12 +48,39 @@ async fn main() {
         }
     };
 
+    let catalog = match (&config.catalog, &nats) {
+        (Some(cfg), Some(client)) => match connect_catalog(cfg, client.clone()).await {
+            Ok(c) => Some(c),
+            Err(e) => {
+                tracing::warn!(error = %e, "catalog engines unreachable; catalog routes will answer 503");
+                None
+            }
+        },
+        (Some(_), None) => {
+            tracing::warn!("catalog needs NATS; catalog routes will answer 503");
+            None
+        }
+        (None, _) => {
+            tracing::info!("MONGO_URL not set; catalog is off");
+            None
+        }
+    };
+    let web_dist = config
+        .web_dist
+        .clone()
+        .filter(|d| d.join("index.html").is_file());
+    if web_dist.is_none() {
+        tracing::info!("no built web app found (run `trunk build --release` in apps/web)");
+    }
+
     let state = AppState {
         pool,
         sessions: SessionStore::new(redis.clone(), SESSION_TTL_SECS),
         limiter: LoginLimiter::new(redis, LOGIN_MAX_FAILURES, LOGIN_WINDOW_SECS),
         nats,
         cookie_secure: config.cookie_secure,
+        catalog,
+        web_dist,
     };
 
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
@@ -63,4 +95,30 @@ async fn main() {
 fn fail(what: &str, err: impl std::fmt::Display) -> ! {
     eprintln!("{what}: {err}");
     std::process::exit(1);
+}
+
+/// Connects MongoDB, Garage, Meilisearch and the event stream.
+async fn connect_catalog(cfg: &CatalogConfig, nats: async_nats::Client) -> anyhow::Result<Catalog> {
+    let mongo = mongodb::Client::with_uri_str(&cfg.mongo_url).await?;
+    let products = ProductRepo::new(mongo.database(&cfg.mongo_db));
+    products.ping().await?;
+    products.ensure_indexes().await?;
+    let images = ImageStore::new(
+        &cfg.s3_endpoint,
+        &cfg.s3_region,
+        &cfg.s3_bucket,
+        &cfg.s3_access_key_id,
+        &cfg.s3_secret_access_key,
+        None,
+    )?;
+    images.ping().await?;
+    let search = SearchIndex::new(&cfg.meili_url, &cfg.meili_master_key, "products")?;
+    search.configure().await?;
+    let bus = EventBus::connect(nats, "mandi").await?;
+    Ok(Catalog {
+        products,
+        images,
+        search,
+        bus,
+    })
 }

@@ -24,6 +24,8 @@ async fn app(pool: PgPool) -> Router {
         limiter: LoginLimiter::new(conn, 5, 900),
         nats: None,
         cookie_secure: false,
+        catalog: None,
+        web_dist: None,
     })
 }
 

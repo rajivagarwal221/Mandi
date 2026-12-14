@@ -68,10 +68,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ShopPath {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let Path(id) = Path::<Uuid>::from_request_parts(parts, state)
-            .await
-            .map_err(|_| ApiError::BadRequest("bad_id"))?;
-        Ok(ShopPath(ShopId(id)))
+        Ok(ShopPath(ShopId(path_uuid(parts, state, "id").await?)))
     }
 }
 
@@ -111,4 +108,33 @@ pub async fn require(
     } else {
         Err(ApiError::Forbidden)
     }
+}
+
+/// A product id from `/shops/{id}/products/{pid}`; malformed → 400 `bad_id`.
+#[derive(Debug, Clone, Copy)]
+pub struct ProductPath(pub Uuid);
+
+impl<S: Send + Sync> FromRequestParts<S> for ProductPath {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        Ok(ProductPath(path_uuid(parts, state, "pid").await?))
+    }
+}
+
+/// Reads the named path parameter as a UUID, so extractors work on routes
+/// with several parameters.
+async fn path_uuid<S: Send + Sync>(
+    parts: &mut Parts,
+    state: &S,
+    name: &str,
+) -> Result<Uuid, ApiError> {
+    let Path(params) = Path::<Vec<(String, String)>>::from_request_parts(parts, state)
+        .await
+        .map_err(|_| ApiError::BadRequest("bad_id"))?;
+    params
+        .iter()
+        .find(|(k, _)| k == name)
+        .and_then(|(_, v)| Uuid::parse_str(v).ok())
+        .ok_or(ApiError::BadRequest("bad_id"))
 }

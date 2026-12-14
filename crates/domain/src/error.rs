@@ -9,4 +9,12 @@ pub enum DomainError {
     PasswordTooLong,
     #[error("shop name must be 1 to 80 characters")]
     InvalidShopName,
+    #[error("product title must be 1 to 120 characters")]
+    InvalidTitle,
+    #[error("description must be at most 2000 characters")]
+    DescriptionTooLong,
+    #[error("price must be between 1 paisa and ₹1,00,000")]
+    InvalidPrice,
+    #[error("at most 20 attributes; names 1 to 40 characters, values at most 200")]
+    InvalidAttributes,
 }

@@ -15,6 +15,8 @@ async fn check(fut: impl Future<Output = bool>) -> &'static str {
     }
 }
 
+/// Each engine is "ok" or "down"; catalog engines are "off" when the catalog
+/// profile isn't configured, which does not make the API unhealthy.
 pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
     let postgres =
         check(async { sqlx::query("select 1").execute(&state.pool).await.is_ok() }).await;
@@ -26,14 +28,25 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
         )
     })
     .await;
-    let all_ok = [postgres, redis, nats].iter().all(|s| *s == "ok");
-    let status = if all_ok {
-        StatusCode::OK
-    } else {
+    let (mongo, meilisearch, garage) = match &state.catalog {
+        Some(cat) => (
+            check(async { cat.products.ping().await.is_ok() }).await,
+            check(async { cat.search.ping().await.is_ok() }).await,
+            check(async { cat.images.ping().await.is_ok() }).await,
+        ),
+        None => ("off", "off", "off"),
+    };
+    let parts = [postgres, redis, nats, mongo, meilisearch, garage];
+    let status = if parts.contains(&"down") {
         StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::OK
     };
     (
         status,
-        Json(json!({ "postgres": postgres, "redis": redis, "nats": nats })),
+        Json(json!({
+            "postgres": postgres, "redis": redis, "nats": nats,
+            "mongo": mongo, "meilisearch": meilisearch, "garage": garage,
+        })),
     )
 }

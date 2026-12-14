@@ -15,6 +15,8 @@ pub enum Permission {
     ViewShop,
     EditShop,
     ManageMembers,
+    /// Add, edit and delete products and their photos (design §5: shop staff manage the catalog).
+    ManageCatalog,
 }
 
 impl Role {
@@ -22,7 +24,7 @@ impl Role {
         use Permission::*;
         use Role::*;
         match (self, p) {
-            (_, ViewShop) => true,
+            (_, ViewShop) | (_, ManageCatalog) => true,
             (Owner | Manager, EditShop) => true,
             (Owner, ManageMembers) => true,
             (Staff, EditShop) | (Manager | Staff, ManageMembers) => false,
@@ -59,6 +61,13 @@ mod tests {
         assert!(Owner.can(ViewShop) && Owner.can(EditShop) && Owner.can(ManageMembers));
         assert!(Manager.can(ViewShop) && Manager.can(EditShop) && !Manager.can(ManageMembers));
         assert!(Staff.can(ViewShop) && !Staff.can(EditShop) && !Staff.can(ManageMembers));
+    }
+
+    #[test]
+    fn staff_can_manage_catalog() {
+        for r in [Role::Owner, Role::Manager, Role::Staff] {
+            assert!(r.can(Permission::ManageCatalog));
+        }
     }
 
     #[test]

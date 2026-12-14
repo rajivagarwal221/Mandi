@@ -1,0 +1,53 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub const PRODUCT_UPSERTED: &str = "product.upserted";
+pub const PRODUCT_DELETED: &str = "product.deleted";
+
+/// The envelope every domain event travels in (design §7.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event<T> {
+    pub id: Uuid,
+    pub kind: String,
+    pub version: u16,
+    pub occurred_at: DateTime<Utc>,
+    pub aggregate_id: Uuid,
+    pub payload: T,
+}
+
+impl<T> Event<T> {
+    /// A version-1 event with a fresh time-ordered id, stamped now.
+    pub fn new(kind: &str, aggregate_id: Uuid, payload: T) -> Event<T> {
+        Event {
+            id: Uuid::now_v7(),
+            kind: kind.to_owned(),
+            version: 1,
+            occurred_at: Utc::now(),
+            aggregate_id,
+            payload,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Event, ProductDeleted, ProductId, ShopId};
+
+    #[test]
+    fn event_roundtrips_json() {
+        let id = ProductId::new();
+        let event = Event::new(
+            "product.deleted",
+            id.0,
+            ProductDeleted {
+                id,
+                shop_id: ShopId::new(),
+            },
+        );
+        assert_eq!(event.version, 1);
+        let json = serde_json::to_string(&event).unwrap();
+        let back: Event<ProductDeleted> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, event);
+    }
+}
