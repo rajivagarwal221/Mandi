@@ -4,6 +4,11 @@ use uuid::Uuid;
 
 pub const PRODUCT_UPSERTED: &str = "product.upserted";
 pub const PRODUCT_DELETED: &str = "product.deleted";
+pub const ORDER_PLACED: &str = "order.placed";
+pub const ORDER_PAID: &str = "order.paid";
+pub const ORDER_DELIVERED: &str = "order.delivered";
+pub const ORDER_CANCELLED: &str = "order.cancelled";
+pub const ORDER_EXPIRED: &str = "order.expired";
 
 /// The envelope every domain event travels in (design §7.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -12,10 +12,10 @@ use std::path::PathBuf;
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Request, State},
-    http::{Method, header},
+    http::{HeaderValue, Method, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
 };
 use tower::ServiceExt;
 use tower_http::{
@@ -25,7 +25,8 @@ use tower_http::{
 
 pub use error::ApiError;
 pub use extract::{ApiJson, CurrentUser, require};
-pub use state::{AppState, Catalog};
+pub use routes::payments::sweep_expired;
+pub use state::{AppState, Catalog, Money};
 
 /// Upload requests may carry one photo (≤ 5 MiB) plus multipart framing.
 const UPLOAD_BODY_LIMIT: usize = 6 * 1024 * 1024;
@@ -60,6 +61,28 @@ pub fn router(state: AppState) -> Router {
             "/shops/{id}/products/{pid}/images",
             post(routes::products::add_image).layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
         )
+        .route("/shops/{id}/catalog", get(routes::store::catalog_page))
+        .route("/shops/{id}/stock/{pid}", put(routes::store::set_stock))
+        .route("/shops/{id}/orders", get(routes::orders::for_shop))
+        .route(
+            "/shops/{id}/orders/{oid}/deliver",
+            post(routes::orders::deliver),
+        )
+        .route(
+            "/shops/{id}/orders/{oid}/cancel",
+            post(routes::orders::cancel_for_shop),
+        )
+        .route("/shops/{id}/ledger", get(routes::orders::ledger))
+        .route("/cart/{id}", get(routes::cart::get).put(routes::cart::put))
+        .route("/cart/{id}/checkout", post(routes::cart::checkout))
+        .route("/orders", get(routes::orders::mine))
+        .route("/orders/{oid}", get(routes::orders::get))
+        .route("/orders/{oid}/cancel", post(routes::orders::cancel_mine))
+        .route(
+            "/payments/razorpay/callback",
+            get(routes::payments::callback),
+        )
+        .route("/webhooks/razorpay", post(routes::payments::webhook))
         .route("/images/products/{pid}/{file}", get(routes::images::get))
         .route("/search", get(routes::search::search))
         .route("/health", get(routes::health::health));
@@ -74,10 +97,14 @@ pub fn router(state: AppState) -> Router {
 /// A browser page load (GET asking for HTML) gets the web app's `index.html`,
 /// even for paths like `/shops/{id}` that are also API routes; the app then
 /// routes on the client. API calls from the app don't ask for HTML, so they
-/// reach the API as before.
+/// reach the API as before. Images and Razorpay's redirect back after paying
+/// always reach the API.
 async fn web_pages(State(dist): State<PathBuf>, req: Request, next: Next) -> Response {
+    let path = req.uri().path();
     let wants_page = req.method() == Method::GET
-        && !req.uri().path().starts_with("/images/")
+        && !["/images/", "/payments/", "/webhooks/"]
+            .iter()
+            .any(|p| path.starts_with(p))
         && req
             .headers()
             .get(header::ACCEPT)
@@ -86,8 +113,15 @@ async fn web_pages(State(dist): State<PathBuf>, req: Request, next: Next) -> Res
     if !wants_page {
         return next.run(req).await;
     }
-    match ServeFile::new(dist.join("index.html")).oneshot(req).await {
+    let mut res = match ServeFile::new(dist.join("index.html")).oneshot(req).await {
         Ok(res) => res.into_response(),
         Err(never) => match never {},
-    }
+    };
+    // These URLs also answer JSON to the app's own fetch. Without this the
+    // browser may reuse the cached page for that fetch (it has Last-Modified,
+    // so it counts as fresh for a while) and the app can't read its data.
+    let headers = res.headers_mut();
+    headers.insert(header::VARY, HeaderValue::from_static("accept"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    res
 }

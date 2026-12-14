@@ -41,6 +41,7 @@ fn App() -> impl IntoView {
                 <a href="/" class="brand">"Mandi"</a>
                 <nav>
                     <a href="/">"Search"</a>
+                    <a href="/orders">"Orders"</a>
                     <a href="/shops">"My shops"</a>
                     <Account/>
                 </nav>
@@ -52,6 +53,9 @@ fn App() -> impl IntoView {
                     <Route path=path!("/signup") view=|| view! { <pages::auth::AuthPage signup=true/> }/>
                     <Route path=path!("/shops") view=pages::shops::ShopsPage/>
                     <Route path=path!("/shops/:id") view=pages::shop::ShopPage/>
+                    <Route path=path!("/store/:id") view=pages::store::StorePage/>
+                    <Route path=path!("/orders") view=pages::orders::OrdersPage/>
+                    <Route path=path!("/orders/:oid") view=pages::orders::OrderPage/>
                 </Routes>
             </main>
         </Router>

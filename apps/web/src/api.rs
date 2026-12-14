@@ -28,9 +28,83 @@ pub struct Product {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Hit {
     pub id: String,
+    pub shop_id: String,
     pub title: String,
     pub price_paise: i64,
     pub image: Option<String>,
+}
+
+/// One product on a shop's public page, with what's on the shelf.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct StoreProduct {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub price_paise: i64,
+    pub images: Vec<String>,
+    pub stock: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct StoreShop {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Store {
+    pub shop: StoreShop,
+    pub products: Vec<StoreProduct>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct CartLine {
+    pub product_id: String,
+    pub title: String,
+    pub price_paise: i64,
+    pub qty: u32,
+    pub image: Option<String>,
+    pub stock: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct CartView {
+    pub lines: Vec<CartLine>,
+    pub subtotal_paise: i64,
+    pub delivery_paise: i64,
+    pub total_paise: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct OrderLine {
+    pub title: String,
+    pub price_paise: i64,
+    pub qty: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Order {
+    pub id: String,
+    pub shop_id: String,
+    pub status: String,
+    pub subtotal_paise: i64,
+    pub delivery_paise: i64,
+    pub total_paise: i64,
+    pub payment_url: Option<String>,
+    pub created_at: String,
+    pub lines: Vec<OrderLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Checkout {
+    pub order: Order,
+    pub payment_url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Balance {
+    pub pending: i64,
+    pub posted: i64,
 }
 
 /// A failed call: the HTTP status (0 when the server couldn't be reached)
@@ -94,6 +168,16 @@ async fn no_content(req: Request) -> Result<(), ApiError> {
     } else {
         Err(error_from(&res).await)
     }
+}
+
+/// POST with no body, for actions like cancel and deliver.
+pub async fn act<T: DeserializeOwned>(path: &str) -> Result<T, ApiError> {
+    read(Request::post(path).send().await.map_err(unreachable)?).await
+}
+
+/// PUT a JSON body to a call that answers 204 No Content.
+pub async fn put<B: Serialize>(path: &str, body: &B) -> Result<(), ApiError> {
+    no_content(Request::put(path).json(body).map_err(unreachable)?).await
 }
 
 pub async fn logout() -> Result<(), ApiError> {

@@ -37,10 +37,12 @@ async fn base_state(pool: PgPool) -> AppState {
     AppState {
         pool,
         sessions: SessionStore::new(conn.clone(), 604_800),
-        limiter: LoginLimiter::new(conn, 5, 900),
+        limiter: LoginLimiter::new(conn.clone(), 5, 900),
+        cart: adapters::cart::Cart::new(conn),
         nats: None,
         cookie_secure: false,
         catalog: None,
+        money: None,
         web_dist: None,
     }
 }

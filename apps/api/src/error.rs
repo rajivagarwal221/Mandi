@@ -75,6 +75,18 @@ fn message(code: &str) -> &'static str {
         "query_too_long" => "Search for at most 200 characters.",
         "catalog_unavailable" => "The catalog is offline right now. Try again soon.",
         "event_publish_failed" => "Saved, but search may be out of date. Save again to retry.",
+        "out_of_stock" => "Not enough stock for something in your cart. Lower the quantity.",
+        "cart_empty" => "Your cart is empty.",
+        "invalid_quantity" => "Quantity must be 1 to 99 (0 removes it).",
+        "invalid_stock" => "Stock must be a whole number from 0 to 1,00,000.",
+        "money_unavailable" => "Payments are offline right now. Try again soon.",
+        "payment_unavailable" => {
+            "Couldn't start the payment. Your order was not placed; try again."
+        }
+        "bad_signature" => "That payment confirmation could not be verified.",
+        "cannot_cancel" => "This order can't be cancelled now.",
+        "not_paid" => "Only paid orders can be delivered.",
+        "refund_failed" => "Cancelled, but the refund didn't go through. Contact the shop.",
         _ => "Something went wrong on our side.",
     }
 }
@@ -95,6 +107,7 @@ impl From<RepoError> for ApiError {
         match err {
             RepoError::EmailTaken => ApiError::Conflict("email_taken"),
             RepoError::AlreadyMember => ApiError::Conflict("already_member"),
+            RepoError::OutOfStock => ApiError::Conflict("out_of_stock"),
             RepoError::NotFound => ApiError::NotFound,
             RepoError::Db(e) => {
                 tracing::error!(error = %e, "database error");
@@ -111,10 +124,17 @@ impl From<AuthError> for ApiError {
     }
 }
 
+impl From<redis::RedisError> for ApiError {
+    fn from(err: redis::RedisError) -> Self {
+        tracing::error!(error = %err, "redis error");
+        ApiError::Internal
+    }
+}
+
 /// Engine failures in the catalog adapters (MongoDB, Garage, Meilisearch).
 impl From<anyhow::Error> for ApiError {
     fn from(err: anyhow::Error) -> Self {
-        tracing::error!(error = %err, "catalog backend error");
+        tracing::error!(error = %err, "backend error");
         ApiError::Internal
     }
 }

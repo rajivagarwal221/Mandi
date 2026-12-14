@@ -17,4 +17,6 @@ pub enum DomainError {
     InvalidPrice,
     #[error("at most 20 attributes; names 1 to 40 characters, values at most 200")]
     InvalidAttributes,
+    #[error("quantity must be 1 to 99")]
+    InvalidQuantity,
 }

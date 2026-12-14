@@ -41,7 +41,7 @@ button, .button {
   background: var(--accent); color: #fff; font-weight: 600;
 }
 button:disabled, .button.disabled { opacity: .55; cursor: not-allowed; }
-.button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+.button.secondary, button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 button.danger { background: transparent; color: var(--danger); border: 1px solid var(--line); }
 button.link { background: none; color: var(--ink); font-weight: 400; padding: 0 10px; }
 :focus-visible { outline: 3px solid #f2b705; outline-offset: 2px; }
@@ -78,3 +78,14 @@ button.link { background: none; color: var(--ink); font-weight: 400; padding: 0 
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }
+
+/* Phase 2: carts and orders. */
+.line { gap: 8px; padding: 4px 0; }
+.line.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+button.small, .button.small { padding: 6px 10px; min-height: 36px; }
+.row.tight { margin: 0; gap: 6px; }
+.row.tight input { width: 0; }
+.panel { margin: 16px 0; }
+.danger.small { margin: 0; }
+.line.wrap .grow { flex-basis: 100%; }

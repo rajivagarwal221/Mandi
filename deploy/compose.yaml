@@ -99,6 +99,27 @@ services:
       retries: 30
     mem_limit: 128m
 
+  tigerbeetle:
+    profiles: ["money"]
+    image: ghcr.io/tigerbeetle/tigerbeetle:0.18.1
+    # TigerBeetle uses io_uring, which Docker's default seccomp profile blocks (design R1).
+    security_opt: ["seccomp=unconfined"]
+    # Format the data file once (first start only), then run the single replica.
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        [ -f /data/0_0.tigerbeetle ] ||
+        /tigerbeetle format --cluster=0 --replica=0 --replica-count=1 --development /data/0_0.tigerbeetle;
+        exec /tigerbeetle start --addresses=0.0.0.0:3000 --development --cache-grid=256MiB /data/0_0.tigerbeetle
+    ports: ["3001:3000"]
+    volumes: ["tbdata:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 3000"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+    mem_limit: 1g
+
 volumes:
   pgdata:
   redisdata:
@@ -107,3 +128,4 @@ volumes:
   meilidata:
   garagemeta:
   garagedata:
+  tbdata:

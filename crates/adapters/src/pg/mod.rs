@@ -1,5 +1,6 @@
-//! PostgreSQL: owner of users, shops and shop memberships.
+//! PostgreSQL: owner of users, shops, shop memberships, stock, orders and the outbox.
 
+pub mod orders;
 pub mod shops;
 pub mod users;
 
@@ -13,6 +14,8 @@ pub enum RepoError {
     EmailTaken,
     #[error("user is already a member of this shop")]
     AlreadyMember,
+    #[error("not enough stock")]
+    OutOfStock,
     #[error("not found")]
     NotFound,
     #[error(transparent)]

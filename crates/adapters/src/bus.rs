@@ -39,6 +39,30 @@ impl EventBus {
         Ok(())
     }
 
+    /// Publishes already-serialised bytes to `{prefix}.{subject}` with
+    /// `Nats-Msg-Id` = `msg_id`, so JetStream drops a re-send of the same
+    /// message (the relay retrying after a crash). Returns whether it was a
+    /// duplicate.
+    pub async fn publish_raw(
+        &self,
+        subject: &str,
+        msg_id: uuid::Uuid,
+        payload: Vec<u8>,
+    ) -> anyhow::Result<bool> {
+        let mut headers = async_nats::HeaderMap::new();
+        headers.insert("Nats-Msg-Id", msg_id.to_string().as_str());
+        let ack = self
+            .js
+            .publish_with_headers(
+                format!("{}.{subject}", self.prefix),
+                headers,
+                payload.into(),
+            )
+            .await?
+            .await?;
+        Ok(ack.duplicate)
+    }
+
     pub fn prefix(&self) -> &str {
         &self.prefix
     }

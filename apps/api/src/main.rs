@@ -1,8 +1,11 @@
-use adapters::{bus::EventBus, images::ImageStore, mongo::ProductRepo, search::SearchIndex};
+use adapters::{
+    bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger, mongo::ProductRepo,
+    razorpay::Razorpay, search::SearchIndex,
+};
 use api::{
-    AppState, Catalog,
-    config::{CatalogConfig, Config},
-    router,
+    AppState, Catalog, Money,
+    config::{CatalogConfig, Config, MoneyConfig},
+    router, sweep_expired,
 };
 use auth::{LoginLimiter, SessionStore};
 use tracing_subscriber::EnvFilter;
@@ -65,6 +68,29 @@ async fn main() {
             None
         }
     };
+    let money = match &config.money {
+        Some(cfg) => match connect_money(cfg).await {
+            Ok(m) => Some(m),
+            Err(e) => {
+                tracing::warn!(error = %e, "payments are off; money routes will answer 503");
+                None
+            }
+        },
+        None => {
+            tracing::info!("TB_ADDRESS not set; payments are off");
+            None
+        }
+    };
+    // Unpaid orders give their stock back after 30 minutes.
+    let sweep_pool = pool.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            sweep_expired(&sweep_pool).await;
+        }
+    });
+
     let web_dist = config
         .web_dist
         .clone()
@@ -76,10 +102,12 @@ async fn main() {
     let state = AppState {
         pool,
         sessions: SessionStore::new(redis.clone(), SESSION_TTL_SECS),
-        limiter: LoginLimiter::new(redis, LOGIN_MAX_FAILURES, LOGIN_WINDOW_SECS),
+        limiter: LoginLimiter::new(redis.clone(), LOGIN_MAX_FAILURES, LOGIN_WINDOW_SECS),
+        cart: Cart::new(redis),
         nats,
         cookie_secure: config.cookie_secure,
         catalog,
+        money,
         web_dist,
     };
 
@@ -120,5 +148,31 @@ async fn connect_catalog(cfg: &CatalogConfig, nats: async_nats::Client) -> anyho
         images,
         search,
         bus,
+    })
+}
+
+/// Connects TigerBeetle and sets up the Razorpay client (test mode).
+async fn connect_money(cfg: &MoneyConfig) -> anyhow::Result<Money> {
+    let (Some(key_id), Some(key_secret)) = (&cfg.razorpay_key_id, &cfg.razorpay_key_secret) else {
+        anyhow::bail!("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET (test mode) are not set");
+    };
+    if !key_id.starts_with("rzp_test_") {
+        anyhow::bail!("RAZORPAY_KEY_ID must be a test-mode key (rzp_test_...)");
+    }
+    let ledger = Ledger::connect(&cfg.tb_address)?;
+    tokio::time::timeout(std::time::Duration::from_secs(5), ledger.ping())
+        .await
+        .map_err(|_| anyhow::anyhow!("TigerBeetle at {} did not answer", cfg.tb_address))??;
+    if cfg.razorpay_webhook_secret.is_none() {
+        tracing::info!(
+            "RAZORPAY_WEBHOOK_SECRET not set; webhooks are refused (the browser callback still works)"
+        );
+    }
+    Ok(Money {
+        ledger,
+        razorpay: Razorpay::new(&cfg.razorpay_api_base, key_id, key_secret),
+        key_secret: key_secret.clone(),
+        webhook_secret: cfg.razorpay_webhook_secret.clone().unwrap_or_default(),
+        public_url: cfg.public_url.trim_end_matches('/').to_owned(),
     })
 }

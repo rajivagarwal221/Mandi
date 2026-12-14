@@ -8,17 +8,24 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-nats",
+ "axum",
  "bytes",
  "chrono",
  "domain",
  "futures",
+ "hex",
+ "hmac",
  "meilisearch-sdk",
  "mongodb",
  "object_store",
+ "redis",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sqlx",
  "thiserror 2.0.21",
+ "tigerbeetle",
  "tokio",
  "uuid",
 ]
@@ -92,12 +99,15 @@ dependencies = [
  "chrono",
  "domain",
  "dotenvy",
+ "hex",
+ "hmac",
  "http-body-util",
  "mongodb",
  "projector",
  "redis",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sqlx",
  "tokio",
  "tower",
@@ -3303,6 +3313,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "relay"
+version = "0.1.0"
+dependencies = [
+ "adapters",
+ "anyhow",
+ "async-nats",
+ "domain",
+ "dotenvy",
+ "futures",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "reqwest"
 version = "0.12.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3369,6 +3397,8 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
+ "serde",
+ "serde_json",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -4353,6 +4383,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "tigerbeetle"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35d4a7489c0a080bc05f3acc3f95c3852839d0cb0222ac5f2567d4aa237a14af"
+
+[[package]]
 name = "time"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4818,6 +4854,7 @@ dependencies = [
  "getrandom 0.4.4",
  "js-sys",
  "serde_core",
+ "sha1_smol",
  "wasm-bindgen",
 ]
 
