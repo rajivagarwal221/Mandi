@@ -1,0 +1,17 @@
+[package]
+name = "auth"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+argon2 = "0.6.0"
+base64 = "0.23.1"
+domain = { version = "0.1.0", path = "../domain" }
+rand = "0.10.5"
+redis = { version = "1.8.5", features = ["tokio-comp", "connection-manager"] }
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+uuid = "1.29.3"
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }

@@ -1,0 +1,98 @@
+use adapters::pg::RepoError;
+use auth::AuthError;
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde_json::json;
+
+/// Every error the API returns. Each becomes `{"error": code, "message": text}`.
+#[derive(Debug)]
+pub enum ApiError {
+    BadRequest(&'static str),
+    Unauthorized,
+    /// Failed login: the same answer for an unknown email and a wrong password.
+    InvalidCredentials,
+    Forbidden,
+    NotFound,
+    Conflict(&'static str),
+    Unprocessable(&'static str),
+    UnsupportedMediaType,
+    TooManyRequests,
+    Internal,
+}
+
+impl ApiError {
+    fn parts(&self) -> (StatusCode, &'static str) {
+        match self {
+            ApiError::BadRequest(code) => (StatusCode::BAD_REQUEST, code),
+            ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
+            ApiError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            ApiError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+            ApiError::Conflict(code) => (StatusCode::CONFLICT, code),
+            ApiError::Unprocessable(code) => (StatusCode::UNPROCESSABLE_ENTITY, code),
+            ApiError::UnsupportedMediaType => {
+                (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
+            }
+            ApiError::TooManyRequests => (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"),
+            ApiError::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+        }
+    }
+}
+
+/// Human-readable text for each error code.
+fn message(code: &str) -> &'static str {
+    match code {
+        "bad_id" => "That id is not valid.",
+        "unauthorized" => "Please log in.",
+        "invalid_credentials" => "Email or password is incorrect.",
+        "forbidden" => "Your role in this shop doesn't allow that.",
+        "not_found" => "Not found.",
+        "email_taken" => "An account with this email already exists.",
+        "already_member" => "That person is already a member of this shop.",
+        "invalid_email" => "Enter a valid email address.",
+        "password_too_short" => "Password must be at least 10 characters.",
+        "password_too_long" => "Password must be at most 128 characters.",
+        "invalid_shop_name" => "Shop name must be 1 to 80 characters.",
+        "cannot_add_owner" => "A shop has exactly one owner; add people as manager or staff.",
+        "no_such_user" => "No Mandi account uses that email.",
+        "invalid_body" => "The request body is missing fields or has the wrong types.",
+        "unsupported_media_type" => "Send the body as JSON (Content-Type: application/json).",
+        "too_many_attempts" => "Too many failed logins. Try again in 15 minutes.",
+        _ => "Something went wrong on our side.",
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, code) = self.parts();
+        (
+            status,
+            Json(json!({ "error": code, "message": message(code) })),
+        )
+            .into_response()
+    }
+}
+
+impl From<RepoError> for ApiError {
+    fn from(err: RepoError) -> Self {
+        match err {
+            RepoError::EmailTaken => ApiError::Conflict("email_taken"),
+            RepoError::AlreadyMember => ApiError::Conflict("already_member"),
+            RepoError::NotFound => ApiError::NotFound,
+            RepoError::Db(e) => {
+                tracing::error!(error = %e, "database error");
+                ApiError::Internal
+            }
+        }
+    }
+}
+
+impl From<AuthError> for ApiError {
+    fn from(err: AuthError) -> Self {
+        tracing::error!(error = %err, "auth backend error");
+        ApiError::Internal
+    }
+}
