@@ -1,0 +1,22 @@
+[package]
+name = "rider"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+name = "rider_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono = "0.4.46"
+domain = { path = "../../../crates/domain" }
+rider-core = { path = "../../../crates/rider-core" }
+serde = { version = "1.0.230", features = ["derive"] }
+tauri = { version = "2.13", features = [] }
+tokio = { version = "1.54.2", features = ["time"] }
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-geolocation = "2"

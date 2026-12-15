@@ -1,12 +1,12 @@
 //! The customer's cart (Redis) and checkout (design §7.2 steps 1–3).
 
 use adapters::pg::{
-    orders::{self, NewLine, NewOrder},
-    shops,
+    orders::{self, Destination, NewLine, NewOrder},
+    shops, zones,
 };
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::Duration;
-use domain::{OrderId, OrderStatus, ProductId, Quantity, split};
+use domain::{DropOff, LatLon, OrderId, OrderStatus, ProductId, Quantity, split};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -85,12 +85,39 @@ pub async fn put(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /cart/{id}/checkout`: reserves stock, records the order with
+#[derive(Deserialize)]
+pub struct CheckoutBody {
+    address: String,
+    lat: f64,
+    lon: f64,
+}
+
+/// Checks the drop-off and finds the zone it shares with the shop.
+async fn destination(
+    state: &AppState,
+    shop: domain::ShopId,
+    body: &CheckoutBody,
+) -> Result<Destination, ApiError> {
+    let at =
+        LatLon::new(body.lat, body.lon).map_err(|_| ApiError::Unprocessable("invalid_location"))?;
+    let drop_off =
+        DropOff::new(&body.address, at).map_err(|_| ApiError::Unprocessable("invalid_address"))?;
+    let shop_at = shops::location(&state.pool, shop)
+        .await?
+        .ok_or(ApiError::Conflict("shop_no_location"))?;
+    let zone = zones::covering(&state.pool, &[shop_at, at])
+        .await?
+        .ok_or(ApiError::Unprocessable("outside_zone"))?;
+    Ok(Destination { drop_off, zone })
+}
+
+/// `POST /cart/{id}/checkout` with `{address, lat, lon}`: reserves stock, records the order with
 /// MongoDB's prices, and opens a Razorpay payment page for it.
 pub async fn checkout(
     State(state): State<AppState>,
     user: CurrentUser,
     ShopPath(shop): ShopPath,
+    ApiJson(body): ApiJson<CheckoutBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let cat = catalog(&state)?;
     let money = money(&state)?;
@@ -116,6 +143,7 @@ pub async fn checkout(
     if lines.is_empty() {
         return Err(ApiError::Unprocessable("cart_empty"));
     }
+    let destination = destination(&state, shop, &body).await?;
     let order = orders::place(
         &state.pool,
         NewOrder {
@@ -123,6 +151,7 @@ pub async fn checkout(
             shop,
             customer: user.id,
             lines,
+            destination: Some(destination),
         },
     )
     .await?;

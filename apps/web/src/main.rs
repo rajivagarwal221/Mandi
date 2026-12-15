@@ -2,7 +2,6 @@
 //! same origin, so the session cookie just works (design §8).
 
 mod api;
-mod money;
 mod pages;
 
 use leptos::{prelude::*, task::spawn_local};
@@ -11,6 +10,8 @@ use leptos_router::{
     hooks::use_navigate,
     path,
 };
+
+use ui::{map, money};
 
 /// Who is logged in, shared with every page.
 #[derive(Clone, Copy)]

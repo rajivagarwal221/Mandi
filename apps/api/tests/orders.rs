@@ -1,346 +1,14 @@
 //! Phase 2: cart, checkout, Razorpay payment, ledger, deliver and cancel
 //! (design §7.2). Razorpay is a local fake; every engine is real.
 
-use std::sync::{Arc, Mutex};
+mod common;
 
-use adapters::{
-    bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger, mongo::ProductRepo,
-    razorpay::Razorpay, search::SearchIndex,
-};
-use api::{AppState, Catalog, Money, router};
-use auth::{LoginLimiter, SessionStore};
-use axum::{
-    Json, Router,
-    body::Body,
-    extract::Path,
-    http::{Method, Request, StatusCode, header},
-    routing::post,
-};
-use hmac::{KeyInit, Mac};
-use http_body_util::BodyExt;
+use api::sweep_payments;
+use axum::http::{Method, StatusCode};
+use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tower::ServiceExt;
 use uuid::Uuid;
-
-const KEY_SECRET: &str = "test-key-secret";
-const WEBHOOK_SECRET: &str = "test-webhook-secret";
-
-fn env(k: &str) -> String {
-    std::env::var(k).unwrap_or_else(|_| panic!("{k} must be set (load .env)"))
-}
-
-fn sign(secret: &str, msg: &[u8]) -> String {
-    let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
-    m.update(msg);
-    hex::encode(m.finalize().into_bytes())
-}
-
-/// What the fake Razorpay was asked to do.
-#[derive(Default)]
-struct Seen {
-    links: Vec<Value>,
-    refunds: Vec<(String, Value)>,
-}
-
-async fn fake_razorpay() -> (String, Arc<Mutex<Seen>>) {
-    let seen: Arc<Mutex<Seen>> = Arc::default();
-    let (s1, s2) = (seen.clone(), seen.clone());
-    let app = Router::new()
-        .route(
-            "/v1/payment_links",
-            post(move |Json(b): Json<Value>| async move {
-                let mut s = s1.lock().unwrap();
-                s.links.push(b);
-                let n = s.links.len();
-                Json(json!({"id": format!("plink_{n}"), "short_url": format!("https://rzp.io/i/{n}")}))
-            }),
-        )
-        .route(
-            "/v1/payments/{id}/refund",
-            post(move |Path(id): Path<String>, Json(b): Json<Value>| async move {
-                s2.lock().unwrap().refunds.push((id, b));
-                Json(json!({"id": "rfnd_1"}))
-            }),
-        );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (format!("http://{addr}"), seen)
-}
-
-struct Rig {
-    app: Router,
-    seen: Arc<Mutex<Seen>>,
-    catalog: Catalog,
-    mongo: mongodb::Database,
-}
-
-async fn rig_with(pool: PgPool, money_on: bool) -> Rig {
-    let tag = Uuid::now_v7().simple().to_string();
-    let conn = redis::Client::open(env("REDIS_URL"))
-        .unwrap()
-        .get_connection_manager()
-        .await
-        .unwrap();
-    let mongo = mongodb::Client::with_uri_str(env("MONGO_URL"))
-        .await
-        .unwrap()
-        .database(&format!("test_{tag}"));
-    let products = ProductRepo::new(mongo.clone());
-    products.ensure_indexes().await.unwrap();
-    let catalog = Catalog {
-        products,
-        images: ImageStore::new(
-            &env("S3_ENDPOINT"),
-            &env("S3_REGION"),
-            &env("S3_BUCKET"),
-            &env("S3_ACCESS_KEY_ID"),
-            &env("S3_SECRET_ACCESS_KEY"),
-            Some(&format!("test/{tag}")),
-        )
-        .unwrap(),
-        search: SearchIndex::new(
-            &env("MEILI_URL"),
-            &env("MEILI_MASTER_KEY"),
-            &format!("products_{tag}"),
-        )
-        .unwrap(),
-        bus: EventBus::connect(
-            async_nats::connect(env("NATS_URL")).await.unwrap(),
-            &format!("t{tag}"),
-        )
-        .await
-        .unwrap(),
-    };
-    let (base, seen) = fake_razorpay().await;
-    let money = money_on.then(|| Money {
-        ledger: Ledger::connect(&env("TB_ADDRESS")).unwrap(),
-        razorpay: Razorpay::new(&base, "rzp_test_key", KEY_SECRET),
-        key_secret: KEY_SECRET.into(),
-        webhook_secret: WEBHOOK_SECRET.into(),
-        public_url: "http://127.0.0.1:8080".into(),
-    });
-    let state = AppState {
-        pool,
-        sessions: SessionStore::new(conn.clone(), 604_800),
-        limiter: LoginLimiter::new(conn.clone(), 5, 900),
-        cart: Cart::new(conn),
-        nats: None,
-        cookie_secure: false,
-        catalog: Some(catalog.clone()),
-        money,
-        web_dist: None,
-    };
-    Rig {
-        app: router(state),
-        seen,
-        catalog,
-        mongo,
-    }
-}
-
-impl Rig {
-    async fn cleanup(self) {
-        let _ = self
-            .catalog
-            .bus
-            .jetstream()
-            .delete_stream(self.catalog.bus.stream_name())
-            .await;
-        let _ = self.mongo.drop().await;
-    }
-}
-
-async fn send(app: &Router, req: Request<Body>) -> (StatusCode, Value, Option<String>) {
-    let res = app.clone().oneshot(req).await.unwrap();
-    let status = res.status();
-    let location = res
-        .headers()
-        .get(header::LOCATION)
-        .map(|v| v.to_str().unwrap().to_owned());
-    let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    (
-        status,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        location,
-    )
-}
-
-async fn call(
-    app: &Router,
-    method: Method,
-    path: &str,
-    cookie: Option<&str>,
-    body: Option<Value>,
-) -> (StatusCode, Value) {
-    let mut req = Request::builder().method(method).uri(path);
-    if let Some(c) = cookie {
-        req = req.header(header::COOKIE, c);
-    }
-    let req = match body {
-        Some(b) => req
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(b.to_string())),
-        None => req.body(Body::empty()),
-    }
-    .unwrap();
-    let (s, v, _) = send(app, req).await;
-    (s, v)
-}
-
-async fn signup(app: &Router) -> String {
-    let req = Request::post("/auth/signup")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            json!({"email": format!("u-{}@x.com", Uuid::now_v7()), "password": "correct horse"})
-                .to_string(),
-        ))
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::CREATED);
-    let set = res.headers()[header::SET_COOKIE].to_str().unwrap();
-    set.split(';').next().unwrap().to_owned()
-}
-
-/// An owner's shop with one ₹450 product in stock (`stock` units).
-async fn stocked_shop(app: &Router, owner: &str, stock: i64) -> (String, String) {
-    let (s, shop) = call(
-        app,
-        Method::POST,
-        "/shops",
-        Some(owner),
-        Some(json!({"name": "Sidhi Florals"})),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CREATED);
-    let shop = shop["id"].as_str().unwrap().to_owned();
-    let (s, p) = call(
-        app,
-        Method::POST,
-        &format!("/shops/{shop}/products"),
-        Some(owner),
-        Some(json!({"title": "Red roses", "price_paise": 45000})),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CREATED);
-    let pid = p["id"].as_str().unwrap().to_owned();
-    let (s, _) = call(
-        app,
-        Method::PUT,
-        &format!("/shops/{shop}/stock/{pid}"),
-        Some(owner),
-        Some(json!({"qty": stock})),
-    )
-    .await;
-    assert_eq!(s, StatusCode::NO_CONTENT);
-    (shop, pid)
-}
-
-/// Puts `qty` in the cart and checks out; returns (status, body).
-async fn checkout(
-    app: &Router,
-    customer: &str,
-    shop: &str,
-    pid: &str,
-    qty: i64,
-) -> (StatusCode, Value) {
-    // A price in the cart line is ignored: prices come from MongoDB.
-    let (s, _) = call(
-        app,
-        Method::PUT,
-        &format!("/cart/{shop}"),
-        Some(customer),
-        Some(json!({"product_id": pid, "qty": qty, "price_paise": 1})),
-    )
-    .await;
-    assert_eq!(s, StatusCode::NO_CONTENT);
-    call(
-        app,
-        Method::POST,
-        &format!("/cart/{shop}/checkout"),
-        Some(customer),
-        None,
-    )
-    .await
-}
-
-/// The browser coming back from Razorpay after paying.
-async fn callback(
-    app: &Router,
-    order: &Value,
-    payment_id: &str,
-    secret: &str,
-) -> (StatusCode, Option<String>) {
-    let link = order["payment_link_id"].as_str().unwrap();
-    let oid = order["id"].as_str().unwrap();
-    let sig = sign(secret, format!("{link}|{oid}|paid|{payment_id}").as_bytes());
-    let uri = format!(
-        "/payments/razorpay/callback?razorpay_payment_id={payment_id}&razorpay_payment_link_id={link}\
-         &razorpay_payment_link_reference_id={oid}&razorpay_payment_link_status=paid&razorpay_signature={sig}"
-    );
-    let (s, _, loc) = send(app, Request::get(uri).body(Body::empty()).unwrap()).await;
-    (s, loc)
-}
-
-async fn webhook(app: &Router, order: &Value, payment_id: &str, secret: &str) -> StatusCode {
-    let body = json!({
-        "event": "payment_link.paid",
-        "payload": {
-            "payment_link": {"entity": {"id": order["payment_link_id"], "reference_id": order["id"]}},
-            "payment": {"entity": {"id": payment_id}}
-        }
-    })
-    .to_string();
-    let req = Request::post("/webhooks/razorpay")
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("X-Razorpay-Signature", sign(secret, body.as_bytes()))
-        .body(Body::from(body))
-        .unwrap();
-    send(app, req).await.0
-}
-
-async fn ledger(app: &Router, owner: &str, shop: &str) -> (i64, i64) {
-    let (s, v) = call(
-        app,
-        Method::GET,
-        &format!("/shops/{shop}/ledger"),
-        Some(owner),
-        None,
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    (
-        v["pending"].as_i64().unwrap(),
-        v["posted"].as_i64().unwrap(),
-    )
-}
-
-async fn stock(app: &Router, shop: &str) -> i64 {
-    let (s, v) = call(
-        app,
-        Method::GET,
-        &format!("/shops/{shop}/catalog"),
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    v["products"][0]["stock"].as_i64().unwrap()
-}
-
-async fn order_status(app: &Router, customer: &str, oid: &str) -> String {
-    let (s, v) = call(
-        app,
-        Method::GET,
-        &format!("/orders/{oid}"),
-        Some(customer),
-        None,
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK, "{v}");
-    v["status"].as_str().unwrap().to_owned()
-}
 
 #[sqlx::test(migrator = "adapters::pg::MIGRATOR")]
 async fn order_pay_deliver_settles_the_money(pool: PgPool) {
@@ -377,7 +45,7 @@ async fn order_pay_deliver_settles_the_money(pool: PgPool) {
     .await;
     assert_eq!(cart["lines"], json!([]));
 
-    let (s, loc) = callback(&rig.app, &order, "pay_1", KEY_SECRET).await;
+    let (s, loc) = callback(&rig, &order, "pay_1", KEY_SECRET).await;
     assert_eq!(s, StatusCode::SEE_OTHER);
     assert_eq!(loc.as_deref(), Some(format!("/orders/{oid}").as_str()));
     assert_eq!(order_status(&rig.app, &customer, &oid).await, "paid");
@@ -386,10 +54,10 @@ async fn order_pay_deliver_settles_the_money(pool: PgPool) {
 
     // The webhook for the same payment, and a replayed callback, change nothing.
     assert_eq!(
-        webhook(&rig.app, &order, "pay_1", WEBHOOK_SECRET).await,
+        webhook(&rig, &order, "pay_1", WEBHOOK_SECRET).await,
         StatusCode::OK
     );
-    callback(&rig.app, &order, "pay_1", KEY_SECRET).await;
+    callback(&rig, &order, "pay_1", KEY_SECRET).await;
     assert_eq!(ledger(&rig.app, &owner, &shop).await, (81_000, 0));
 
     let (s, list) = call(
@@ -406,7 +74,7 @@ async fn order_pay_deliver_settles_the_money(pool: PgPool) {
         Method::POST,
         &format!("/shops/{shop}/orders/{oid}/deliver"),
         Some(&owner),
-        None,
+        Some(json!({"code": code(&rig.app, &customer, &oid).await})),
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
@@ -435,10 +103,10 @@ async fn forged_payment_is_rejected(pool: PgPool) {
     let order = v["order"].clone();
     let oid = order["id"].as_str().unwrap();
 
-    let (s, _) = callback(&rig.app, &order, "pay_1", "wrong-secret").await;
+    let (s, _) = callback(&rig, &order, "pay_1", "wrong-secret").await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(
-        webhook(&rig.app, &order, "pay_1", "wrong-secret").await,
+        webhook(&rig, &order, "pay_1", "wrong-secret").await,
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
@@ -457,7 +125,7 @@ async fn cancel_after_paying_voids_refunds_and_restocks(pool: PgPool) {
     let (_, v) = checkout(&rig.app, &customer, &shop, &pid, 2).await;
     let order = v["order"].clone();
     let oid = order["id"].as_str().unwrap();
-    callback(&rig.app, &order, "pay_9", KEY_SECRET).await;
+    callback(&rig, &order, "pay_9", KEY_SECRET).await;
     assert_eq!(ledger(&rig.app, &owner, &shop).await, (81_000, 0));
 
     let (s, v) = call(
@@ -479,7 +147,7 @@ async fn cancel_after_paying_voids_refunds_and_restocks(pool: PgPool) {
         assert_eq!(seen.refunds[0].1["amount"], 93_000);
     }
     // Razorpay telling us about the same payment again refunds nothing more.
-    webhook(&rig.app, &order, "pay_9", WEBHOOK_SECRET).await;
+    webhook(&rig, &order, "pay_9", WEBHOOK_SECRET).await;
     assert_eq!(rig.seen.lock().unwrap().refunds.len(), 1);
     rig.cleanup().await;
 }
@@ -503,10 +171,10 @@ async fn payment_after_cancel_is_refunded_once(pool: PgPool) {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(stock(&rig.app, &shop).await, 5);
 
-    let (s, _) = callback(&rig.app, &order, "pay_late", KEY_SECRET).await;
+    let (s, _) = callback(&rig, &order, "pay_late", KEY_SECRET).await;
     assert_eq!(s, StatusCode::SEE_OTHER);
     assert_eq!(
-        webhook(&rig.app, &order, "pay_late", WEBHOOK_SECRET).await,
+        webhook(&rig, &order, "pay_late", WEBHOOK_SECRET).await,
         StatusCode::OK
     );
     assert_eq!(order_status(&rig.app, &customer, oid).await, "cancelled");
@@ -560,7 +228,7 @@ async fn other_people_cannot_touch_an_order(pool: PgPool) {
         Method::POST,
         &format!("/shops/{shop}/orders/{oid}/deliver"),
         Some(&customer),
-        None,
+        Some(json!({"code": "0000"})),
     )
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
@@ -588,7 +256,7 @@ async fn other_people_cannot_touch_an_order(pool: PgPool) {
         Method::POST,
         &format!("/shops/{shop}/orders/{oid}/deliver"),
         Some(&owner),
-        None,
+        Some(json!({"code": "0000"})),
     )
     .await;
     assert_eq!(s, StatusCode::CONFLICT);
@@ -606,7 +274,7 @@ async fn stock_and_cart_rules(pool: PgPool) {
         Method::POST,
         &format!("/cart/{shop}/checkout"),
         Some(&customer),
-        None,
+        Some(drop_off()),
     )
     .await;
     assert_eq!(
@@ -702,7 +370,7 @@ async fn deleted_product_leaves_the_cart(pool: PgPool) {
         Method::POST,
         &format!("{path}/checkout"),
         Some(&customer),
-        None,
+        Some(drop_off()),
     )
     .await;
     assert_eq!(
@@ -732,5 +400,162 @@ async fn money_off_is_503(pool: PgPool) {
     )
     .await;
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    rig.cleanup().await;
+}
+
+/// The customer pays, then closes the tab (or loses signal) before Razorpay
+/// sends them back, and no webhook gets through.
+#[sqlx::test(migrator = "adapters::pg::MIGRATOR")]
+async fn a_payment_nobody_told_us_about_is_found(pool: PgPool) {
+    let rig = rig_with(pool, true).await;
+    let (owner, customer) = (signup(&rig.app).await, signup(&rig.app).await);
+    let (shop, pid) = stocked_shop(&rig.app, &owner, 5).await;
+    let (_, v) = checkout(&rig.app, &customer, &shop, &pid, 1).await;
+    let paid = v["order"].clone();
+    let (_, v) = checkout(&rig.app, &customer, &shop, &pid, 1).await;
+    let late = v["order"].clone();
+    let oid = |o: &Value| o["id"].as_str().unwrap().to_owned();
+    sweep_payments(&rig.state).await;
+    assert_eq!(
+        order_status(&rig.app, &customer, &oid(&paid)).await,
+        "awaiting_payment"
+    );
+
+    rig.pay(&paid, "pay_quiet");
+    // The other order ran out of time just before its payment went through.
+    sqlx::query("update orders set created_at = now() - interval '31 minutes' where id = $1::uuid")
+        .bind(oid(&late))
+        .execute(&rig.state.pool)
+        .await
+        .unwrap();
+    sweep_payments(&rig.state).await;
+    assert_eq!(
+        order_status(&rig.app, &customer, &oid(&late)).await,
+        "expired"
+    );
+    rig.pay(&late, "pay_too_late");
+    sqlx::query(
+        "update orders set link_checked_at = null, created_at = created_at - interval '2 minutes'",
+    )
+    .execute(&rig.state.pool)
+    .await
+    .unwrap();
+    sweep_payments(&rig.state).await;
+    assert_eq!(order_status(&rig.app, &customer, &oid(&paid)).await, "paid");
+    assert_eq!(
+        order_status(&rig.app, &customer, &oid(&late)).await,
+        "expired"
+    );
+    assert_eq!(ledger(&rig.app, &owner, &shop).await, (40_500, 0));
+    {
+        let refunds = &rig.seen.lock().unwrap().refunds;
+        assert_eq!(refunds.len(), 1, "only the late one goes back");
+        assert_eq!(refunds[0].0, "pay_too_late");
+    }
+    rig.cleanup().await;
+}
+
+/// Razorpay lost ₹7.38 crore in 2022 to faked payment approvals. A valid
+/// signature alone isn't enough: Razorpay must also say the money arrived.
+#[sqlx::test(migrator = "adapters::pg::MIGRATOR")]
+async fn a_signed_payment_razorpay_never_received_is_not_accepted(pool: PgPool) {
+    let rig = rig_with(pool, true).await;
+    let (owner, customer) = (signup(&rig.app).await, signup(&rig.app).await);
+    let (shop, pid) = stocked_shop(&rig.app, &owner, 5).await;
+    let (_, v) = checkout(&rig.app, &customer, &shop, &pid, 1).await;
+    let order = v["order"].clone();
+    let oid = order["id"].as_str().unwrap();
+    let link = order["payment_link_id"].as_str().unwrap();
+    let sig = sign(KEY_SECRET, format!("{link}|{oid}|paid|pay_fake").as_bytes());
+    let path = format!(
+        "/payments/razorpay/callback?razorpay_payment_id=pay_fake&razorpay_payment_link_id={link}\
+         &razorpay_payment_link_reference_id={oid}&razorpay_payment_link_status=paid&razorpay_signature={sig}"
+    );
+    // Not paid at all, and then paid too little.
+    for amount in [0, 100] {
+        rig.seen
+            .lock()
+            .unwrap()
+            .paid
+            .insert(link.to_owned(), vec![("pay_fake".into(), amount)]);
+        call(&rig.app, Method::GET, &path, None, None).await;
+        assert_eq!(
+            order_status(&rig.app, &customer, oid).await,
+            "awaiting_payment"
+        );
+    }
+    assert_eq!(ledger(&rig.app, &owner, &shop).await, (0, 0));
+    rig.cleanup().await;
+}
+
+/// Razorpay can send the same news many times at once.
+#[sqlx::test(migrator = "adapters::pg::MIGRATOR")]
+async fn ten_copies_of_one_payment_at_once_count_once(pool: PgPool) {
+    let rig = rig_with(pool, true).await;
+    let (owner, customer) = (signup(&rig.app).await, signup(&rig.app).await);
+    let (shop, pid) = stocked_shop(&rig.app, &owner, 5).await;
+    let (_, v) = checkout(&rig.app, &customer, &shop, &pid, 1).await;
+    let order = v["order"].clone();
+    let hooks = (0..10).map(|_| webhook(&rig, &order, "pay_1", WEBHOOK_SECRET));
+    for s in futures::future::join_all(hooks).await {
+        assert_eq!(s, StatusCode::OK);
+    }
+    assert_eq!(ledger(&rig.app, &owner, &shop).await, (40_500, 0));
+    // Paying a second time by mistake gives that second payment back, once.
+    for _ in 0..3 {
+        assert_eq!(
+            webhook(&rig, &order, "pay_2", WEBHOOK_SECRET).await,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(ledger(&rig.app, &owner, &shop).await, (40_500, 0));
+    assert_eq!(rig.seen.lock().unwrap().refunds.len(), 1);
+    assert_eq!(rig.seen.lock().unwrap().refunds[0].0, "pay_2");
+    rig.cleanup().await;
+}
+
+#[sqlx::test(migrator = "adapters::pg::MIGRATOR")]
+async fn a_refund_that_fails_is_tried_again(pool: PgPool) {
+    let rig = rig_with(pool, true).await;
+    let (owner, customer) = (signup(&rig.app).await, signup(&rig.app).await);
+    let (shop, pid) = stocked_shop(&rig.app, &owner, 5).await;
+    let (_, v) = checkout(&rig.app, &customer, &shop, &pid, 1).await;
+    let order = v["order"].clone();
+    callback(&rig, &order, "pay_1", KEY_SECRET).await;
+    rig.seen.lock().unwrap().refunds_down = true;
+    let path = format!("/orders/{}/cancel", order["id"].as_str().unwrap());
+    let (s, v) = call(&rig.app, Method::POST, &path, Some(&customer), None).await;
+    assert_eq!((s, &v["status"]), (StatusCode::OK, &json!("cancelled")));
+
+    rig.seen.lock().unwrap().refunds_down = false;
+    for _ in 0..3 {
+        sqlx::query("update refunds set next_try = now()")
+            .execute(&rig.state.pool)
+            .await
+            .unwrap();
+        sweep_payments(&rig.state).await;
+    }
+    assert_eq!(rig.seen.lock().unwrap().refunds.len(), 1);
+    rig.cleanup().await;
+}
+
+/// Without a limit, one person could reserve a shop's whole stock for free.
+#[sqlx::test(migrator = "adapters::pg::MIGRATOR")]
+async fn unpaid_orders_cannot_lock_up_a_shop(pool: PgPool) {
+    let rig = rig_with(pool, true).await;
+    let (owner, customer) = (signup(&rig.app).await, signup(&rig.app).await);
+    let (shop, pid) = stocked_shop(&rig.app, &owner, 5).await;
+    for _ in 0..3 {
+        assert_eq!(
+            checkout(&rig.app, &customer, &shop, &pid, 1).await.0,
+            StatusCode::CREATED
+        );
+    }
+    let (s, v) = checkout(&rig.app, &customer, &shop, &pid, 1).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (StatusCode::CONFLICT, Some("too_many_unpaid"))
+    );
+    assert_eq!(stock(&rig.app, &shop).await, 2);
     rig.cleanup().await;
 }

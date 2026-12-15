@@ -1,8 +1,13 @@
-//! PostgreSQL: owner of users, shops, shop memberships, stock, orders and the outbox.
+//! PostgreSQL: owner of users, shops, shop memberships, stock, orders, delivery
+//! zones, riders, deliveries and the outbox.
 
+pub mod deliveries;
 pub mod orders;
+pub mod refunds;
+pub mod riders;
 pub mod shops;
 pub mod users;
+pub mod zones;
 
 /// Every Postgres migration, embedded at compile time.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
@@ -16,6 +21,16 @@ pub enum RepoError {
     AlreadyMember,
     #[error("not enough stock")]
     OutOfStock,
+    #[error("a zone with this name already exists")]
+    ZoneExists,
+    #[error("zone outline is not a valid polygon")]
+    InvalidZone,
+    #[error("a rider has accepted this order")]
+    RiderAssigned,
+    #[error("rider has an offer or a delivery")]
+    OnDelivery,
+    #[error("too many unpaid orders")]
+    TooManyUnpaid,
     #[error("not found")]
     NotFound,
     #[error(transparent)]
@@ -24,12 +39,12 @@ pub enum RepoError {
 
 impl From<sqlx::Error> for RepoError {
     fn from(err: sqlx::Error) -> Self {
-        if let sqlx::Error::Database(db) = &err
-            && db.code().as_deref() == Some("23505")
-        {
+        if let sqlx::Error::Database(db) = &err {
             match db.constraint() {
                 Some("users_email_key") => return RepoError::EmailTaken,
                 Some("shop_members_pkey") => return RepoError::AlreadyMember,
+                Some("delivery_zones_name_key") => return RepoError::ZoneExists,
+                Some("delivery_zones_area_check") => return RepoError::InvalidZone,
                 _ => {}
             }
         }

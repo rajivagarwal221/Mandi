@@ -25,21 +25,16 @@ impl LoginLimiter {
         }
     }
 
-    pub async fn is_blocked(&self, email: &str) -> Result<bool, AuthError> {
+    /// Counts an attempt, then says whether it may go ahead. Counting first
+    /// means guesses sent at the same moment can't all slip under the limit.
+    pub async fn attempt(&self, email: &str) -> Result<bool, AuthError> {
         let mut conn = self.conn.clone();
-        let failures: Option<u32> = conn.get(key(email)).await?;
-        Ok(failures.unwrap_or(0) >= self.max_failures)
-    }
-
-    /// Adds one failure. The window starts at the first failure and is not
-    /// extended by later ones.
-    pub async fn record_failure(&self, email: &str) -> Result<(), AuthError> {
-        let mut conn = self.conn.clone();
+        // The window starts at the first attempt; later ones don't extend it.
         let count: u32 = conn.incr(key(email), 1).await?;
         if count == 1 {
             let _: () = conn.expire(key(email), self.window_secs as i64).await?;
         }
-        Ok(())
+        Ok(count <= self.max_failures)
     }
 
     pub async fn clear(&self, email: &str) -> Result<(), AuthError> {

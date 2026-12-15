@@ -89,3 +89,18 @@ button.small, .button.small { padding: 6px 10px; min-height: 36px; }
 .panel { margin: 16px 0; }
 .danger.small { margin: 0; }
 .line.wrap .grow { flex-basis: 100%; }
+
+/* Phase 3: maps. */
+.map { display: block; width: 100%; height: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.map.pick { cursor: crosshair; }
+.map .zone { fill: rgb(178 34 88 / .06); stroke: var(--accent); stroke-width: 1.5; }
+.map .route { fill: none; stroke: #2563eb; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
+.map .pin circle { stroke: #fff; stroke-width: 2; }
+.map .pin text { font-size: 12px; font-weight: 600; paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
+.map .shop circle { fill: var(--accent); }
+.map .home circle { fill: #15803d; }
+.map .rider circle { fill: #2563eb; }
+.map .zone-name { font-size: 11px; fill: var(--muted); }
+.code { font-size: 1.1rem; margin: 8px 0 0; }
+.code strong { font-size: 1.6rem; letter-spacing: .2em; }
+.line form.row { flex-basis: 100%; }

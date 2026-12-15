@@ -1,6 +1,6 @@
 //! A shop's public storefront, and stock levels set by its staff.
 
-use adapters::pg::{orders, shops};
+use adapters::pg::{orders, shops, zones};
 use axum::{Json, extract::State, http::StatusCode};
 use domain::{Permission, ProductId};
 use serde::Deserialize;
@@ -37,9 +37,16 @@ pub async fn catalog_page(
             })
         })
         .collect();
-    Ok(Json(
-        json!({ "shop": { "id": shop, "name": name }, "products": products }),
-    ))
+    // Where the shop is and the zones it can deliver in, for the checkout map.
+    let location = shops::location(&state.pool, shop).await?;
+    let zones = match location {
+        Some(at) => zones::list_covering(&state.pool, at).await?,
+        None => Vec::new(),
+    };
+    Ok(Json(json!({
+        "shop": { "id": shop, "name": name, "location": location, "zones": zones },
+        "products": products,
+    })))
 }
 
 #[derive(Deserialize)]

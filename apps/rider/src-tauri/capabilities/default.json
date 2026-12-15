@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The rider screen may call this app's own commands; GPS is read in Rust.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

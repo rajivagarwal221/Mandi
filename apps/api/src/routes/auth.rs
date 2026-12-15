@@ -80,7 +80,7 @@ pub async fn login(
     let Ok(email) = Email::parse(&body.email) else {
         return Err(ApiError::InvalidCredentials);
     };
-    if state.limiter.is_blocked(email.as_str()).await? {
+    if !state.limiter.attempt(email.as_str()).await? {
         return Err(ApiError::TooManyRequests);
     }
     // A password outside the allowed length can't match any account; treat it as wrong.
@@ -111,10 +111,7 @@ pub async fn login(
                 },
             ))
         }
-        _ => {
-            state.limiter.record_failure(email.as_str()).await?;
-            Err(ApiError::InvalidCredentials)
-        }
+        _ => Err(ApiError::InvalidCredentials),
     }
 }
 

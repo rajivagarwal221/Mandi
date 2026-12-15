@@ -3,7 +3,7 @@
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
 
-use super::{ErrorLine, Notice};
+use super::{ErrorLine, Notice, track::Tracker};
 use crate::{api, money};
 
 /// "awaiting_payment" → words a person reads.
@@ -11,6 +11,7 @@ pub fn status_label(status: &str) -> &'static str {
     match status {
         "awaiting_payment" => "Waiting for payment",
         "paid" => "Paid — the shop is preparing it",
+        "out_for_delivery" => "On its way",
         "delivered" => "Delivered",
         "cancelled" => "Cancelled",
         "expired" => "Expired (not paid in 30 minutes)",
@@ -60,6 +61,7 @@ pub fn OrderPage() -> impl IntoView {
         let id = oid();
         async move { api::get::<api::Order>(&format!("/orders/{id}")).await }
     });
+    let moved = Callback::new(move |()| order.refetch());
     let cancel = Action::new_local(move |(): &()| {
         let path = format!("/orders/{}/cancel", oid());
         async move { api::act::<api::Order>(&path).await }
@@ -81,9 +83,16 @@ pub fn OrderPage() -> impl IntoView {
                 Some(Ok(o)) => {
                     let can_cancel = matches!(o.status.as_str(), "awaiting_payment" | "paid");
                     let refund_note = o.status == "paid";
+                    let tracked = matches!(o.status.as_str(), "paid" | "out_for_delivery" | "delivered");
                     view! {
                         <h1>"Order " {o.id.chars().take(8).collect::<String>()}</h1>
                         <p class="price">{status_label(&o.status)}</p>
+                        {o.drop_off.as_ref().map(|d| view! {
+                            <p class="muted">"To " {d.address.clone()}</p>
+                        })}
+                        {(o.drop_off.is_some() && tracked).then(|| view! {
+                            <Tracker order_id=o.id.clone() status=o.status.clone() moved=moved/>
+                        })}
                         <ul class="list">
                             {o.lines.into_iter().map(|l| view! {
                                 <li class="line">

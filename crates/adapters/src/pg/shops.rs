@@ -1,8 +1,8 @@
-use domain::{Role, ShopId, ShopName, UserId};
+use domain::{LatLon, Role, ShopId, ShopName, UserId};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::RepoError;
+use super::{RepoError, deliveries::point};
 
 /// A shop as seen by one of its members.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +89,27 @@ pub async fn get(pool: &PgPool, shop: ShopId) -> Result<Option<(ShopId, String)>
         .fetch_optional(pool)
         .await?;
     Ok(row.map(|(id, name)| (ShopId(id), name)))
+}
+
+/// Where riders collect this shop's orders, if it has been set.
+pub async fn location(pool: &PgPool, shop: ShopId) -> Result<Option<LatLon>, RepoError> {
+    let row: Option<(f64, f64)> = sqlx::query_as(
+        "select st_y(location), st_x(location) from shops where id = $1 and location is not null",
+    )
+    .bind(shop.0)
+    .fetch_optional(pool)
+    .await?;
+    row.map(|(lat, lon)| point(lat, lon)).transpose()
+}
+
+pub async fn set_location(pool: &PgPool, shop: ShopId, at: LatLon) -> Result<(), RepoError> {
+    sqlx::query("update shops set location = st_point($2, $3, 4326) where id = $1")
+        .bind(shop.0)
+        .bind(at.lon())
+        .bind(at.lat())
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 pub async fn rename(pool: &PgPool, shop: ShopId, name: &ShopName) -> Result<(), RepoError> {

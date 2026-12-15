@@ -4,14 +4,14 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use domain::{
-    Event, ORDER_CANCELLED, ORDER_DELIVERED, ORDER_EXPIRED, ORDER_PAID, ORDER_PLACED, OrderId,
-    OrderStatus, ProductId, ShopId, UserId,
+    DropOff, Event, ORDER_CANCELLED, ORDER_DELIVERED, ORDER_EXPIRED, ORDER_OUT_FOR_DELIVERY,
+    ORDER_PAID, ORDER_PLACED, OrderId, OrderStatus, ProductId, ShopId, UserId, ZoneId,
 };
 use serde::Serialize;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::RepoError;
+use super::{RepoError, deliveries::point};
 
 pub struct NewLine {
     pub product: ProductId,
@@ -20,11 +20,23 @@ pub struct NewLine {
     pub qty: u32,
 }
 
+/// Unpaid orders one customer may have at once. Each holds stock for half an
+/// hour, so without a limit one person could empty a shop for nothing.
+const MAX_UNPAID: i64 = 3;
+
+/// Where an order goes, and the zone its shop and drop-off share.
+pub struct Destination {
+    pub drop_off: DropOff,
+    pub zone: ZoneId,
+}
+
 pub struct NewOrder {
     pub id: OrderId,
     pub shop: ShopId,
     pub customer: UserId,
     pub lines: Vec<NewLine>,
+    /// `None` means no rider is ever sent.
+    pub destination: Option<Destination>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -35,7 +47,7 @@ pub struct OrderLine {
     pub qty: i32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Order {
     pub id: OrderId,
     pub shop_id: ShopId,
@@ -48,6 +60,8 @@ pub struct Order {
     /// Razorpay's hosted page, while the order awaits payment.
     pub payment_url: Option<String>,
     pub payment_id: Option<String>,
+    /// `None` on orders placed before Phase 3.
+    pub drop_off: Option<DropOff>,
     pub created_at: DateTime<Utc>,
     pub lines: Vec<OrderLine>,
 }
@@ -72,6 +86,9 @@ struct OrderRow {
     payment_link_id: Option<String>,
     payment_url: Option<String>,
     payment_id: Option<String>,
+    drop_address: Option<String>,
+    drop_lat: Option<f64>,
+    drop_lon: Option<f64>,
     created_at: DateTime<Utc>,
 }
 
@@ -88,7 +105,8 @@ struct LineRow {
 macro_rules! order_cols {
     () => {
         "id, shop_id, customer_id, status, subtotal_paise, delivery_paise, total_paise, \
-         payment_link_id, payment_url, payment_id, created_at"
+         payment_link_id, payment_url, payment_id, drop_address, st_y(drop_point) as drop_lat, \
+         st_x(drop_point) as drop_lon, created_at"
     };
 }
 
@@ -111,6 +129,13 @@ fn assemble(rows: Vec<OrderRow>, lines: Vec<LineRow>) -> Result<Vec<Order>, Repo
     }
     rows.into_iter()
         .map(|r| {
+            let drop_off = match (r.drop_address, r.drop_lat, r.drop_lon) {
+                (Some(address), Some(lat), Some(lon)) => Some(DropOff {
+                    address,
+                    at: point(lat, lon)?,
+                }),
+                _ => None,
+            };
             Ok(Order {
                 id: OrderId(r.id),
                 shop_id: ShopId(r.shop_id),
@@ -122,6 +147,7 @@ fn assemble(rows: Vec<OrderRow>, lines: Vec<LineRow>) -> Result<Vec<Order>, Repo
                 payment_link_id: r.payment_link_id,
                 payment_url: r.payment_url,
                 payment_id: r.payment_id,
+                drop_off,
                 created_at: r.created_at,
                 lines: by_order.remove(&r.id).unwrap_or_default(),
             })
@@ -144,17 +170,16 @@ where
     assemble(rows, lines)
 }
 
-async fn write_outbox(
+/// Queues an event for the relay, in the same transaction as its change.
+pub(super) async fn write_outbox<T: Serialize>(
     tx: &mut Transaction<'_, Postgres>,
-    kind: &str,
-    order: &Order,
+    event: &Event<T>,
 ) -> Result<(), RepoError> {
-    let event = Event::new(kind, order.id.0, order);
-    let payload = serde_json::to_value(&event)
-        .map_err(|e| RepoError::Db(sqlx::Error::Encode(Box::new(e))))?;
+    let payload =
+        serde_json::to_value(event).map_err(|e| RepoError::Db(sqlx::Error::Encode(Box::new(e))))?;
     sqlx::query("insert into outbox (id, subject, payload) values ($1, $2, $3)")
         .bind(event.id)
-        .bind(kind)
+        .bind(&event.kind)
         .bind(payload)
         .execute(&mut **tx)
         .await?;
@@ -207,7 +232,23 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
         .map(|l| l.price_paise * i64::from(l.qty))
         .sum();
     let split = domain::split(subtotal);
+    let drop = new.destination.as_ref().map(|d| &d.drop_off);
+    let code = format!("{:04}", Uuid::new_v4().as_u128() % 10_000);
     let mut tx = pool.begin().await?;
+    // Locks the customer, so checkouts sent at the same moment are counted too.
+    sqlx::query("select 1 from users where id = $1 for no key update")
+        .bind(new.customer.0)
+        .execute(&mut *tx)
+        .await?;
+    let unpaid: i64 = sqlx::query_scalar(
+        "select count(*) from orders where customer_id = $1 and status = 'awaiting_payment'",
+    )
+    .bind(new.customer.0)
+    .fetch_one(&mut *tx)
+    .await?;
+    if unpaid >= MAX_UNPAID {
+        return Err(RepoError::TooManyUnpaid);
+    }
     for l in &new.lines {
         let done = sqlx::query(
             "update inventory set qty = qty - $3 \
@@ -224,7 +265,8 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
     }
     let row: OrderRow = sqlx::query_as(concat!(
         "insert into orders (id, shop_id, customer_id, status, subtotal_paise, delivery_paise, \
-         total_paise) values ($1, $2, $3, 'awaiting_payment', $4, $5, $6) returning ",
+         total_paise, drop_address, drop_point, zone_id, delivery_code) values ($1, $2, $3, 'awaiting_payment', \
+         $4, $5, $6, $7, st_point($8, $9, 4326), $10, $11) returning ",
         order_cols!()
     ))
     .bind(new.id.0)
@@ -233,6 +275,11 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
     .bind(subtotal)
     .bind(split.rider)
     .bind(split.total)
+    .bind(drop.map(|d| &d.address))
+    .bind(drop.map(|d| d.at.lon()))
+    .bind(drop.map(|d| d.at.lat()))
+    .bind(new.destination.as_ref().map(|d| d.zone.0))
+    .bind(code)
     .fetch_one(&mut *tx)
     .await?;
     for l in &new.lines {
@@ -249,7 +296,7 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
         .await?;
     }
     let order = load(&mut *tx, vec![row]).await?.remove(0);
-    write_outbox(&mut tx, ORDER_PLACED, &order).await?;
+    write_outbox(&mut tx, &Event::new(ORDER_PLACED, order.id.0, &order)).await?;
     tx.commit().await?;
     Ok(order)
 }
@@ -314,16 +361,39 @@ fn event_kind(to: OrderStatus) -> &'static str {
     match to {
         OrderStatus::AwaitingPayment => ORDER_PLACED,
         OrderStatus::Paid => ORDER_PAID,
+        OrderStatus::OutForDelivery => ORDER_OUT_FOR_DELIVERY,
         OrderStatus::Delivered => ORDER_DELIVERED,
         OrderStatus::Cancelled => ORDER_CANCELLED,
         OrderStatus::Expired => ORDER_EXPIRED,
     }
 }
 
+/// A status change that isn't saved yet. The order stays locked until
+/// `commit`, so nothing can race whatever the caller does in between (posting
+/// or voiding its money). Dropping this undoes the change.
+pub struct Pending {
+    tx: Transaction<'static, Postgres>,
+    order: Order,
+}
+
+impl Pending {
+    pub fn order(&self) -> &Order {
+        &self.order
+    }
+
+    pub(super) fn conn(&mut self) -> &mut PgConnection {
+        &mut self.tx
+    }
+
+    pub async fn commit(self) -> Result<Order, RepoError> {
+        self.tx.commit().await?;
+        Ok(self.order)
+    }
+}
+
 /// Moves the order to `to` only if it is currently in one of `from`, and
-/// writes the matching outbox event. Cancelled or expired orders give their
-/// stock back. `None` means the order wasn't in a `from` state (or doesn't
-/// exist): nothing changed.
+/// writes the matching outbox event. `None` means the order wasn't in a
+/// `from` state (or doesn't exist): nothing changed.
 pub async fn transition(
     pool: &PgPool,
     id: OrderId,
@@ -331,6 +401,32 @@ pub async fn transition(
     to: OrderStatus,
     payment_id: Option<&str>,
 ) -> Result<Option<Order>, RepoError> {
+    match begin(pool, id, from, to, payment_id).await? {
+        Some(pending) => pending.commit().await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Like `transition`, but leaves the last step, `commit`, to the caller.
+pub async fn start_transition(
+    pool: &PgPool,
+    id: OrderId,
+    from: &[OrderStatus],
+    to: OrderStatus,
+) -> Result<Option<Pending>, RepoError> {
+    begin(pool, id, from, to, None).await
+}
+
+/// A paid order with a drop-off starts looking for a rider. A cancelled or
+/// expired one gives its stock back and frees its rider; if it was paid for, the
+/// refund is noted too.
+async fn begin(
+    pool: &PgPool,
+    id: OrderId,
+    from: &[OrderStatus],
+    to: OrderStatus,
+    payment_id: Option<&str>,
+) -> Result<Option<Pending>, RepoError> {
     let from: Vec<&str> = from.iter().map(|s| s.as_str()).collect();
     let mut tx = pool.begin().await?;
     let row: Option<OrderRow> = sqlx::query_as(concat!(
@@ -347,7 +443,27 @@ pub async fn transition(
     let Some(row) = row else {
         return Ok(None);
     };
+    if to == OrderStatus::Paid && row.drop_address.is_some() {
+        sqlx::query("insert into deliveries (order_id) values ($1)")
+            .bind(id.0)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if to == OrderStatus::Cancelled && row.payment_id.is_some() {
+        sqlx::query(
+            "insert into refunds (payment_id, order_id, amount_paise) \
+             select payment_id, id, total_paise from orders where id = $1 \
+             on conflict (payment_id) do nothing",
+        )
+        .bind(id.0)
+        .execute(&mut *tx)
+        .await?;
+    }
     if matches!(to, OrderStatus::Cancelled | OrderStatus::Expired) {
+        sqlx::query("update deliveries set status = 'cancelled' where order_id = $1")
+            .bind(id.0)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "update inventory i set qty = i.qty + l.qty from order_lines l \
              where l.order_id = $1 and i.product_id = l.product_id",
@@ -357,28 +473,40 @@ pub async fn transition(
         .await?;
     }
     let order = load(&mut *tx, vec![row]).await?.remove(0);
-    write_outbox(&mut tx, event_kind(to), &order).await?;
-    tx.commit().await?;
-    Ok(Some(order))
+    write_outbox(&mut tx, &Event::new(event_kind(to), id.0, &order)).await?;
+    Ok(Some(Pending { tx, order }))
 }
 
-/// A payment that arrived after the order was cancelled or expired. Records
-/// it on the order and returns `true` only the first time, so the caller
-/// refunds it exactly once however often Razorpay tells us about it.
-pub async fn record_late_payment(
-    pool: &PgPool,
-    id: OrderId,
-    payment_id: &str,
-) -> Result<bool, RepoError> {
-    let done = sqlx::query(
-        "update orders set payment_id = $2, updated_at = now() \
-         where id = $1 and payment_id is null and status in ('cancelled', 'expired')",
+/// The code the customer gives whoever hands them the order. Kept out of
+/// `Order`, which shops and events see. `None` on orders older than the codes.
+pub async fn delivery_code(pool: &PgPool, id: OrderId) -> Result<Option<String>, RepoError> {
+    let code: Option<Option<String>> =
+        sqlx::query_scalar("select delivery_code from orders where id = $1")
+            .bind(id.0)
+            .fetch_optional(pool)
+            .await?;
+    Ok(code.flatten())
+}
+
+/// Orders with a payment page but no payment we know of, to ask Razorpay
+/// about: waiting ones every minute, and ones that ended every 10 minutes for
+/// a day, in case the customer paid at the last moment. Notes the time, so the
+/// same order isn't asked about again straight away.
+pub async fn take_unconfirmed(pool: &PgPool) -> Result<Vec<(OrderId, String)>, RepoError> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "update orders set link_checked_at = now() where id in (select id from orders o \
+           where payment_link_id is not null and payment_id is null \
+           and created_at between now() - interval '1 day' and now() - interval '1 minute' \
+           and (link_checked_at is null or link_checked_at < now() - case \
+             when status = 'awaiting_payment' then interval '50 seconds' \
+             else interval '10 minutes' end) \
+           and not exists (select 1 from refunds r where r.order_id = o.id) \
+           order by link_checked_at nulls first limit 50 for update skip locked) \
+         returning id, payment_link_id",
     )
-    .bind(id.0)
-    .bind(payment_id)
-    .execute(pool)
+    .fetch_all(pool)
     .await?;
-    Ok(done.rows_affected() == 1)
+    Ok(rows.into_iter().map(|(id, l)| (OrderId(id), l)).collect())
 }
 
 /// Expires unpaid orders older than `minutes` and gives their stock back.

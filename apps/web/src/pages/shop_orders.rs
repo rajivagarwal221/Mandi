@@ -1,6 +1,7 @@
 //! A shop's money side: what it is owed, and its orders to deliver or cancel.
 
-use leptos::{prelude::*, task::spawn_local};
+use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
+use serde_json::{Value, json};
 
 use super::{ErrorLine, Notice, orders::status_label};
 use crate::{api, money};
@@ -19,11 +20,11 @@ pub fn ShopOrders(shop_id: String) -> impl IntoView {
     });
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
-    let act = Callback::new(move |path: String| {
+    let act = Callback::new(move |(path, body): (String, Value)| {
         busy.set(true);
         error.set(None);
         spawn_local(async move {
-            if let Err(e) = api::act::<api::Order>(&path).await {
+            if let Err(e) = api::post::<_, api::Order>(&path, &body).await {
                 error.set(Some(e.message));
             }
             orders.refetch();
@@ -56,16 +57,25 @@ pub fn ShopOrders(shop_id: String) -> impl IntoView {
                             let deliver = format!("/shops/{}/orders/{}/deliver", o.shop_id, o.id);
                             let cancel = format!("/shops/{}/orders/{}/cancel", o.shop_id, o.id);
                             let items: Vec<String> = o.lines.iter().map(|l| format!("{} × {}", l.title, l.qty)).collect();
+                            let code = RwSignal::new(String::new());
+                            let hand_over = move |ev: SubmitEvent| {
+                                ev.prevent_default();
+                                act.run((deliver.clone(), json!({ "code": code.get_untracked() })));
+                            };
                             view! {
                                 <li class="line wrap">
                                     <span class="grow">{items.join(", ")}</span>
                                     <span class="tag">{status_label(&o.status)}</span>
                                     <span>{money::rupees(o.total_paise)}</span>
                                     {paid.then(|| view! {
-                                        <button class="small" disabled=move || busy.get()
-                                            on:click=move |_| act.run(deliver.clone())>"Mark delivered"</button>
+                                        <form class="row tight" on:submit=hand_over>
+                                            <input inputmode="numeric" maxlength="4" placeholder="Customer's code"
+                                                aria-label="Customer's delivery code"
+                                                on:input=move |ev| code.set(event_target_value(&ev))/>
+                                            <button type="submit" class="small" disabled=move || busy.get()>"Delivered it ourselves"</button>
+                                        </form>
                                         <button class="danger small" disabled=move || busy.get()
-                                            on:click=move |_| act.run(cancel.clone())>"Cancel and refund"</button>
+                                            on:click=move |_| act.run((cancel.clone(), json!({})))>"Cancel and refund"</button>
                                     })}
                                 </li>
                             }

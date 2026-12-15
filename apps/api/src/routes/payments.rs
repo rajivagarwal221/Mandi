@@ -6,7 +6,7 @@
 //! or expired; `confirm` makes every case safe to repeat.
 
 use adapters::{
-    pg::orders::{self, Order},
+    pg::{orders, refunds},
     razorpay::{callback_signature_ok, webhook_signature_ok},
 };
 use axum::{
@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::{
     error::ApiError,
-    routes::orders::money,
+    routes::{cart::PAYMENT_WINDOW_MINUTES, orders::money},
     state::{AppState, Money},
 };
 
@@ -56,14 +56,13 @@ pub async fn callback(
     let oid = Uuid::parse_str(&q.razorpay_payment_link_reference_id)
         .map_err(|_| ApiError::BadRequest("bad_id"))?;
     if q.razorpay_payment_link_status == "paid" {
-        confirm(
-            &state,
-            money,
-            OrderId(oid),
-            &q.razorpay_payment_link_id,
-            &q.razorpay_payment_id,
-        )
-        .await?;
+        let (link, payment) = (&q.razorpay_payment_link_id, &q.razorpay_payment_id);
+        match confirm(&state, money, OrderId(oid), link, payment).await {
+            // Razorpay hasn't agreed yet: show the order anyway. The sweep
+            // looks for the payment again within a minute.
+            Err(ApiError::ServiceUnavailable(_)) => {}
+            other => other?,
+        }
     }
     Ok(Redirect::to(&format!("/orders/{oid}")))
 }
@@ -103,9 +102,10 @@ pub async fn webhook(
 
 /// Records a payment for an order exactly once.
 ///
-/// Awaiting payment: hold the money in TigerBeetle first (deterministic ids,
-/// so a retry is a no-op), then move the order to `paid`. If the order was
-/// cancelled or expired meanwhile, the money goes back.
+/// A signature only shows that a message came from Razorpay, so first we ask
+/// Razorpay whether the money arrived, and how much. Awaiting payment: hold
+/// the money in TigerBeetle (deterministic ids, so a retry is a no-op), then
+/// move the order to `paid`. If the order ended meanwhile, the money goes back.
 async fn confirm(
     state: &AppState,
     money: &Money,
@@ -117,74 +117,119 @@ async fn confirm(
         .await?
         .filter(|o| o.payment_link_id.as_deref() == Some(link_id))
         .ok_or(ApiError::NotFound)?;
-    if order.status != OrderStatus::AwaitingPayment {
-        return after_the_fact(state, money, order, payment_id).await;
-    }
-    money.ledger.ensure_accounts(order.shop_id).await?;
-    money
-        .ledger
-        .hold(order.id, order.shop_id, split(order.subtotal_paise))
-        .await?;
-    let paid = orders::transition(
-        &state.pool,
-        oid,
-        &[OrderStatus::AwaitingPayment],
-        OrderStatus::Paid,
-        Some(payment_id),
-    )
-    .await?;
-    if paid.is_some() {
+    if order.payment_id.as_deref() == Some(payment_id) {
         return Ok(());
     }
-    // Lost a race (cancelled, expired, or confirmed by the other path): look again.
+    let unverified = ApiError::ServiceUnavailable("payment_unverified");
+    let captured = match money.razorpay.captured(link_id).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(error = %e, order = %oid.0, "could not check payment");
+            return Err(unverified);
+        }
+    };
+    let Some(payment) = captured.iter().find(|p| p.payment_id == payment_id) else {
+        tracing::warn!(order = %oid.0, payment_id, "Razorpay has no such payment");
+        return Err(unverified);
+    };
+    if payment.amount < order.total_paise {
+        tracing::error!(order = %oid.0, payment_id, paid = payment.amount, "underpaid");
+        return Err(unverified);
+    }
+    if order.status == OrderStatus::AwaitingPayment {
+        money.ledger.ensure_accounts(order.shop_id).await?;
+        money
+            .ledger
+            .hold(order.id, order.shop_id, split(order.subtotal_paise))
+            .await?;
+        let paid = orders::transition(
+            &state.pool,
+            oid,
+            &[OrderStatus::AwaitingPayment],
+            OrderStatus::Paid,
+            Some(payment_id),
+        )
+        .await?;
+        if paid.is_some() {
+            return Ok(());
+        }
+    }
+    // Already settled one way or another, perhaps a moment ago: look again.
     let now = orders::get(&state.pool, oid)
         .await?
         .ok_or(ApiError::NotFound)?;
-    after_the_fact(state, money, now, payment_id).await
+    if now.payment_id.as_deref() == Some(payment_id) {
+        return Ok(());
+    }
+    if matches!(now.status, OrderStatus::Cancelled | OrderStatus::Expired) {
+        money.ledger.void_if_held(oid).await?;
+    }
+    // Paid after the order ended, or paid twice: we have no right to it.
+    if refunds::queue(&state.pool, oid, payment_id, payment.amount).await? {
+        tracing::info!(order = %oid.0, payment_id, "extra payment will be refunded");
+        send_refunds(state, money).await;
+    }
+    Ok(())
 }
 
-/// A payment for an order that is no longer awaiting payment.
-async fn after_the_fact(
-    state: &AppState,
-    money: &Money,
-    order: Order,
-    payment_id: &str,
-) -> Result<(), ApiError> {
-    let already_ours = order.payment_id.as_deref() == Some(payment_id);
-    match order.status {
-        // The same payment again (callback + webhook, or a replay): done.
-        _ if already_ours => Ok(()),
-        OrderStatus::Cancelled | OrderStatus::Expired => {
-            // Paid after the order ended: never keep the money. Recorded first,
-            // so however often Razorpay repeats this, we refund once.
-            if orders::record_late_payment(&state.pool, order.id, payment_id).await? {
-                money.ledger.void_if_held(order.id).await?;
-                money.razorpay.refund(payment_id, order.total_paise).await.map_err(|e| {
-                    tracing::error!(error = %e, order = %order.id.0, "late-payment refund failed");
-                    ApiError::ServiceUnavailable("refund_failed")
-                })?;
-                tracing::info!(order = %order.id.0, payment_id, "late payment refunded");
-            }
-            Ok(())
-        }
-        _ => {
-            // A second, different payment for an order already paid: leave it
-            // for a person to look at rather than refund automatically.
-            tracing::error!(order = %order.id.0, payment_id, "second payment for a paid order");
-            Ok(())
+/// Sends every refund that is due. Whatever fails stays noted for later.
+pub(crate) async fn send_refunds(state: &AppState, money: &Money) {
+    let due = match refunds::take_due(&state.pool).await {
+        Ok(due) => due,
+        Err(e) => return tracing::warn!(error = %e, "could not read refunds"),
+    };
+    for r in due {
+        if let Err(e) = send_refund(state, money, &r).await {
+            tracing::error!(error = %e, payment_id = r.payment_id, "refund failed; will retry");
         }
     }
 }
 
-/// Expires orders unpaid for 30 minutes and gives their stock back. The API
-/// runs this every minute.
-pub async fn sweep_expired(pool: &sqlx::PgPool) {
-    match orders::expire_older_than(pool, crate::routes::cart::PAYMENT_WINDOW_MINUTES as i32).await
-    {
+async fn send_refund(state: &AppState, money: &Money, r: &refunds::Refund) -> anyhow::Result<()> {
+    // An earlier try may have gone through without us hearing back.
+    if money.razorpay.refunded(&r.payment_id).await? < r.amount_paise {
+        money.razorpay.refund(&r.payment_id, r.amount_paise).await?;
+    }
+    refunds::mark_done(&state.pool, &r.payment_id).await?;
+    Ok(())
+}
+
+/// Run every minute. Finds payments nobody told us about (the customer closed
+/// the tab, the webhook never came), then expires orders unpaid for 30 minutes
+/// and gives their stock back, then sends refunds that are due.
+pub async fn sweep_payments(state: &AppState) {
+    if let Some(money) = &state.money {
+        match orders::take_unconfirmed(&state.pool).await {
+            Ok(orders) => {
+                for (oid, link) in orders {
+                    if let Err(e) = look_for_payment(state, money, oid, &link).await {
+                        tracing::warn!(error = ?e, order = %oid.0, "could not check for a payment");
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "payment sweep failed"),
+        }
+    }
+    match orders::expire_older_than(&state.pool, PAYMENT_WINDOW_MINUTES as i32).await {
         Ok(expired) if !expired.is_empty() => {
             tracing::info!(count = expired.len(), "expired unpaid orders");
         }
         Ok(_) => {}
         Err(e) => tracing::warn!(error = %e, "order expiry sweep failed"),
     }
+    if let Some(money) = &state.money {
+        send_refunds(state, money).await;
+    }
+}
+
+async fn look_for_payment(
+    state: &AppState,
+    money: &Money,
+    oid: OrderId,
+    link: &str,
+) -> Result<(), ApiError> {
+    for p in money.razorpay.captured(link).await? {
+        confirm(state, money, oid, link, &p.payment_id).await?;
+    }
+    Ok(())
 }

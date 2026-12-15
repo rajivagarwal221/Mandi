@@ -1,7 +1,9 @@
 //! Pure domain types and rules for Mandi. No I/O lives here.
 
+mod delivery;
 mod error;
 mod event;
+mod geo;
 mod ids;
 mod order;
 mod product;
@@ -9,12 +11,14 @@ mod role;
 mod shop;
 mod user;
 
+pub use delivery::{DeliveryStatus, DropOff, OFFER_SECS, REOFFER_MINUTES};
 pub use error::DomainError;
 pub use event::{
-    Event, ORDER_CANCELLED, ORDER_DELIVERED, ORDER_EXPIRED, ORDER_PAID, ORDER_PLACED,
-    PRODUCT_DELETED, PRODUCT_UPSERTED,
+    DELIVERY_ASSIGNED, Event, ORDER_CANCELLED, ORDER_DELIVERED, ORDER_EXPIRED,
+    ORDER_OUT_FOR_DELIVERY, ORDER_PAID, ORDER_PLACED, PRODUCT_DELETED, PRODUCT_UPSERTED,
 };
-pub use ids::{ShopId, UserId};
+pub use geo::{LatLon, Ping};
+pub use ids::{ShopId, UserId, ZoneId};
 pub use order::{
     COMMISSION_PERCENT, DELIVERY_FEE_PAISE, OrderId, OrderStatus, Quantity, Split, split,
 };

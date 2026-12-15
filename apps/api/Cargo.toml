@@ -27,6 +27,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 uuid = "1.29.3"
 
 [dev-dependencies]
+futures = "0.3.34"
 async-nats = "0.53"
 hex = "0.4"
 hmac = "0.13"

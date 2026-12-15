@@ -12,6 +12,8 @@ pub struct Config {
     pub catalog: Option<CatalogConfig>,
     /// Present when `TB_ADDRESS` is set (the `money` profile is in use).
     pub money: Option<MoneyConfig>,
+    /// Set when the `delivery` profile is in use.
+    pub questdb_url: Option<String>,
     /// Folder holding the built web app; served only if it exists.
     pub web_dist: Option<PathBuf>,
 }
@@ -89,6 +91,7 @@ impl Config {
             cookie_secure,
             catalog,
             money,
+            questdb_url: opt("QUESTDB_URL"),
             web_dist: std::env::var("WEB_DIST").ok().map(PathBuf::from),
         })
     }

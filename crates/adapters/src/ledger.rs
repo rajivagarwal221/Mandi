@@ -1,8 +1,8 @@
 //! TigerBeetle: the owner of every balance (design §6 row 13, §7.2).
 //!
 //! Accounts: `1` Razorpay clearing, `2` platform commission, `3` rider pool
-//! (until Phase 3 pays riders individually), and one payable per shop whose
-//! id is the shop's UUID. Ledger `1` = INR in paise.
+//! (delivery fees until a rider has earned them), and one payable per shop and
+//! per rider, whose id is the shop's or user's UUID. Ledger `1` = INR in paise.
 //!
 //! Every transfer id is derived from the order id, so a retried hold, post or
 //! void is a no-op instead of a second movement of money.
@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
-use domain::{OrderId, ShopId, Split};
+use domain::{OrderId, ShopId, Split, UserId};
 use tigerbeetle as tb;
 use uuid::Uuid;
 
@@ -67,13 +67,17 @@ impl Ledger {
 
     /// Creates the platform accounts and this shop's payable (if missing).
     pub async fn ensure_accounts(&self, shop: ShopId) -> anyhow::Result<()> {
-        let accounts = [
+        self.create_accounts(&[
             account(CLEARING),
             account(COMMISSION),
             account(RIDER_POOL),
             account(shop.0.as_u128()),
-        ];
-        for r in self.client.create_accounts(&accounts).await? {
+        ])
+        .await
+    }
+
+    async fn create_accounts(&self, accounts: &[tb::Account]) -> anyhow::Result<()> {
+        for r in self.client.create_accounts(accounts).await? {
             if !matches!(
                 r.status,
                 tb::CreateAccountStatus::Created | tb::CreateAccountStatus::Exists
@@ -153,9 +157,35 @@ impl Ledger {
         self.void(order).await
     }
 
+    /// Moves a delivered order's fee from the rider pool to the rider who
+    /// brought it. Call after `post`; paying twice for one order is a no-op.
+    pub async fn pay_rider(&self, order: OrderId, rider: UserId, fee: i64) -> anyhow::Result<()> {
+        let to = rider.0.as_u128();
+        self.create_accounts(&[account(to)]).await?;
+        self.create(&[tb::Transfer {
+            id: transfer_id(order, "rider.payout"),
+            debit_account_id: RIDER_POOL,
+            credit_account_id: to,
+            amount: u128::try_from(fee)?,
+            ledger: LEDGER_INR,
+            code: CODE_ORDER,
+            ..Default::default()
+        }])
+        .await
+    }
+
+    /// Everything this rider has earned, in paise.
+    pub async fn rider_earnings(&self, rider: UserId) -> anyhow::Result<i64> {
+        Ok(self.balance(rider.0.as_u128()).await?.posted)
+    }
+
     /// What the shop is owed: held (paid, not delivered) and settled.
     pub async fn shop_balance(&self, shop: ShopId) -> anyhow::Result<Balance> {
-        let found = self.client.lookup_accounts(&[shop.0.as_u128()]).await?;
+        self.balance(shop.0.as_u128()).await
+    }
+
+    async fn balance(&self, id: u128) -> anyhow::Result<Balance> {
+        let found = self.client.lookup_accounts(&[id]).await?;
         Ok(found
             .first()
             .map(|a| Balance {

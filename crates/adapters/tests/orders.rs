@@ -3,7 +3,7 @@
 use adapters::pg::{
     RepoError,
     orders::{self, NewLine, NewOrder},
-    shops, users,
+    refunds, shops, users,
 };
 use domain::{Email, OrderId, OrderStatus, ProductId, ShopId, ShopName, UserId};
 use sqlx::PgPool;
@@ -32,6 +32,7 @@ fn order(shop: ShopId, customer: UserId, product: ProductId, qty: u32) -> NewOrd
             price_paise: 45_000,
             qty,
         }],
+        destination: None,
     }
 }
 
@@ -204,7 +205,7 @@ async fn outbox_marks_sent_and_lists_newest_orders(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "adapters::pg::MIGRATOR")]
-async fn late_payment_is_recorded_once(pool: PgPool) {
+async fn refunds_are_noted_once_and_taken_by_one_worker(pool: PgPool) {
     use OrderStatus::*;
     let (shop, customer) = setup(&pool).await;
     let p = ProductId::new();
@@ -212,23 +213,29 @@ async fn late_payment_is_recorded_once(pool: PgPool) {
     let o = orders::place(&pool, order(shop, customer, p, 1))
         .await
         .unwrap();
-    orders::transition(&pool, o.id, &[AwaitingPayment], Cancelled, None)
+    orders::transition(&pool, o.id, &[AwaitingPayment], Paid, Some("pay_1"))
         .await
         .unwrap();
-    // The payment lands after the cancel: recorded once, so it is refunded once.
+    orders::transition(&pool, o.id, &[Paid], Cancelled, None)
+        .await
+        .unwrap();
+    // Cancelling already noted it; saying so again changes nothing.
+    assert!(!refunds::queue(&pool, o.id, "pay_1", 48_000).await.unwrap());
+    assert!(refunds::queue(&pool, o.id, "pay_2", 48_000).await.unwrap());
+
+    let (a, b) = tokio::join!(refunds::take_due(&pool), refunds::take_due(&pool));
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_eq!(a.len() + b.len(), 2, "each refund goes to one worker");
     assert!(
-        orders::record_late_payment(&pool, o.id, "pay_late")
-            .await
-            .unwrap()
+        refunds::take_due(&pool).await.unwrap().is_empty(),
+        "not again yet"
     );
-    assert!(
-        !orders::record_late_payment(&pool, o.id, "pay_late")
-            .await
-            .unwrap()
-    );
-    let got = orders::get(&pool, o.id).await.unwrap().unwrap();
-    assert_eq!(
-        (got.status, got.payment_id.as_deref()),
-        (Cancelled, Some("pay_late"))
-    );
+    refunds::mark_done(&pool, "pay_1").await.unwrap();
+    sqlx::query("update refunds set next_try = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let left = refunds::take_due(&pool).await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].payment_id, "pay_2");
 }

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use adapters::{
     bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger, mongo::ProductRepo,
-    razorpay::Razorpay, search::SearchIndex,
+    positions::Positions, razorpay::Razorpay, search::SearchIndex, tracks::Tracks,
 };
 use auth::{LoginLimiter, SessionStore};
 use sqlx::PgPool;
@@ -15,6 +15,11 @@ pub struct AppState {
     pub limiter: LoginLimiter,
     /// Carts in Redis (core profile).
     pub cart: Cart,
+    /// Where riders are right now, in Redis (core profile).
+    pub positions: Positions,
+    /// GPS history in QuestDB. `None` when the `delivery` profile is off:
+    /// orders are still dispatched, but pings answer 503 and routes are empty.
+    pub tracks: Option<Tracks>,
     pub nats: Option<async_nats::Client>,
     pub cookie_secure: bool,
     /// The Phase 1 engines. `None` when the `catalog` profile is off; catalog
