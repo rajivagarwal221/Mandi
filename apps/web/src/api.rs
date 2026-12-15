@@ -68,6 +68,67 @@ pub struct LastSeen {
     pub at: Point,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct LateOrder {
+    pub order_id: String,
+    pub area: String,
+    pub minutes: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Late {
+    pub late_after_minutes: i64,
+    pub orders: Vec<LateOrder>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct HourSales {
+    pub hour: u8,
+    pub paise: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AreaSales {
+    pub area: String,
+    pub orders: u64,
+    pub paise: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ProductSales {
+    pub title: String,
+    pub qty: u64,
+    pub paise: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Sales {
+    pub orders: u64,
+    pub paise: i64,
+    pub by_hour: Vec<HourSales>,
+    pub by_area: Vec<AreaSales>,
+    pub by_product: Vec<ProductSales>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AreaNow {
+    pub area: String,
+    pub orders_last_hour: i64,
+    pub late: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct RidersNow {
+    pub free: i64,
+    pub busy: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AdminView {
+    pub areas: Vec<AreaNow>,
+    pub riders: RidersNow,
+}
+
 /// What the customer's map shows.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Tracking {

@@ -199,10 +199,11 @@ async fn offer_accept_pickup_deliver(pool: PgPool) {
     assert_eq!(status(&pool, o).await, (OrderStatus::Delivered, Delivered));
     assert!(deliveries::active_for(&pool, r).await.unwrap().is_none());
 
-    let kinds: Vec<String> = orders::unsent(&pool, 10)
+    let kinds: Vec<String> = orders::unsent(&pool, 20)
         .await
         .unwrap()
         .into_iter()
+        .filter(|m| !m.subject.starts_with("rider."))
         .map(|m| m.subject)
         .collect();
     assert_eq!(
@@ -383,4 +384,51 @@ async fn admins_are_made_not_born(pool: PgPool) {
     assert!(!users::is_admin(&pool, id).await.unwrap());
     assert!(users::make_admin(&pool, &email).await.unwrap());
     assert!(users::is_admin(&pool, id).await.unwrap());
+}
+
+async fn events(pool: &PgPool, kind: &str) -> Vec<serde_json::Value> {
+    orders::unsent(pool, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.subject == kind)
+        .map(|m| m.payload["payload"].clone())
+        .collect()
+}
+
+#[sqlx::test(migrator = "adapters::pg::MIGRATOR")]
+async fn events_say_what_the_live_views_need(pool: PgPool) {
+    let t = town(&pool).await;
+    let r = rider(&pool, "r").await;
+    let o = paid_order(&pool, &t).await;
+    let zone = serde_json::json!(t.zone);
+    assert_eq!(events(&pool, "order.placed").await[0]["zone_id"], zone);
+    assert_eq!(events(&pool, "order.paid").await[0]["zone_id"], zone);
+
+    // On duty was already said once; saying it again is not news.
+    riders::set_duty(&pool, r, true).await.unwrap();
+    assert_eq!(events(&pool, "rider.on_duty").await.len(), 1);
+    // Turning down an offer isn't a hand-back; giving up an accepted order is.
+    assert!(deliveries::offer(&pool, o, r).await.unwrap());
+    assert!(matches!(
+        riders::set_duty(&pool, r, false).await,
+        Err(RepoError::OnDelivery)
+    ));
+    assert!(deliveries::release(&pool, o, r).await.unwrap());
+    assert!(events(&pool, "delivery.released").await.is_empty());
+    assert!(deliveries::offer(&pool, o, r).await.unwrap());
+    assert!(deliveries::accept(&pool, o, r).await.unwrap());
+    assert!(deliveries::release(&pool, o, r).await.unwrap());
+    assert!(!deliveries::release(&pool, o, r).await.unwrap());
+    let back = events(&pool, "delivery.released").await;
+    assert_eq!(
+        (back.len(), &back[0]["rider_id"]),
+        (1, &serde_json::json!(r))
+    );
+    assert!(
+        events(&pool, "rider.off_duty").await.is_empty(),
+        "refused earlier"
+    );
+    riders::set_duty(&pool, r, false).await.unwrap();
+    assert_eq!(events(&pool, "rider.off_duty").await.len(), 1);
 }

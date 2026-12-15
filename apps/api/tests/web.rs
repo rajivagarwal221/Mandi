@@ -33,6 +33,8 @@ async fn serves_web_index_when_dist_present(pool: PgPool) {
         cookie_secure: false,
         catalog: None,
         money: None,
+        analytics: None,
+        live: None,
         web_dist: Some(dist.clone()),
     });
     let get = |path: &str, accept: Option<&str>| {

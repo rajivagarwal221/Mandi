@@ -55,6 +55,7 @@ fn App() -> impl IntoView {
                     <Route path=path!("/shops") view=pages::shops::ShopsPage/>
                     <Route path=path!("/shops/:id") view=pages::shop::ShopPage/>
                     <Route path=path!("/store/:id") view=pages::store::StorePage/>
+                    <Route path=path!("/admin") view=pages::insight::AdminPage/>
                     <Route path=path!("/orders") view=pages::orders::OrdersPage/>
                     <Route path=path!("/orders/:oid") view=pages::orders::OrderPage/>
                 </Routes>

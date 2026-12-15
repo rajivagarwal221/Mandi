@@ -14,6 +14,10 @@ pub struct Config {
     pub money: Option<MoneyConfig>,
     /// Set when the `delivery` profile is in use.
     pub questdb_url: Option<String>,
+    /// Present when `CLICKHOUSE_URL` is set (the `insight` profile is in use).
+    pub clickhouse: Option<ClickhouseConfig>,
+    /// RisingWave, and NATS's address as RisingWave sees it.
+    pub risingwave: Option<(String, String)>,
     /// Folder holding the built web app; served only if it exists.
     pub web_dist: Option<PathBuf>,
 }
@@ -40,6 +44,14 @@ pub struct MoneyConfig {
     pub razorpay_key_secret: Option<String>,
     pub razorpay_webhook_secret: Option<String>,
     pub public_url: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClickhouseConfig {
+    pub url: String,
+    pub user: String,
+    pub password: String,
+    pub database: String,
 }
 
 fn var(name: &str) -> Result<String, String> {
@@ -83,6 +95,15 @@ impl Config {
             razorpay_webhook_secret: opt("RAZORPAY_WEBHOOK_SECRET"),
             public_url: opt("PUBLIC_URL").unwrap_or_else(|| format!("http://{bind_addr}")),
         });
+        let clickhouse = match opt("CLICKHOUSE_URL") {
+            Some(url) => Some(ClickhouseConfig {
+                url,
+                user: var("CLICKHOUSE_USER")?,
+                password: var("CLICKHOUSE_PASSWORD")?,
+                database: var("CLICKHOUSE_DB")?,
+            }),
+            None => None,
+        };
         Ok(Config {
             database_url: var("DATABASE_URL")?,
             redis_url: var("REDIS_URL")?,
@@ -92,6 +113,8 @@ impl Config {
             catalog,
             money,
             questdb_url: opt("QUESTDB_URL"),
+            clickhouse,
+            risingwave: opt("RISINGWAVE_URL").zip(opt("RISINGWAVE_NATS")),
             web_dist: std::env::var("WEB_DIST").ok().map(PathBuf::from),
         })
     }

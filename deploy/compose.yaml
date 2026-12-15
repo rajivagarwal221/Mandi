@@ -137,6 +137,43 @@ services:
       retries: 30
     mem_limit: 1g
 
+  # ---- Phase 4: insight ----------------------------------------------------
+  clickhouse:
+    profiles: ["insight"]
+    image: clickhouse/clickhouse-server:26.8
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB}
+    # HTTP only. Its native port, 9000, would clash with QuestDB's.
+    ports: ["127.0.0.1:8123:8123"]
+    volumes: ["clickdata:/var/lib/clickhouse"]
+    healthcheck:
+      # Not localhost: first-time setup runs a temporary server there.
+      test: ["CMD-SHELL", "wget -qO- http://$$(hostname -i):8123/ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    mem_limit: 700m
+
+  risingwave:
+    profiles: ["insight"]
+    image: risingwavelabs/risingwave:v3.1.2-nodwp
+    command: ["single_node", "--config-path", "/risingwave.toml", "--total-memory-bytes", "1717986918", "--parallelism", "2", "--compaction-worker-threads-number", "1"]
+    # SQL over the Postgres protocol. 127.0.0.1 only: it has no password.
+    ports: ["127.0.0.1:4566:4566"]
+    volumes:
+      - ./risingwave/risingwave.toml:/risingwave.toml:ro
+      - risingdata:/root/.risingwave
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/4566'"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    # Its free licence covers 4 cores.
+    cpus: 4
+    mem_limit: 2g
+
 volumes:
   pgdata:
   redisdata:
@@ -147,3 +184,5 @@ volumes:
   garagedata:
   tbdata:
   questdata:
+  clickdata:
+  risingdata:

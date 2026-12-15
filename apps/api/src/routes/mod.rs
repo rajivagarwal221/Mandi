@@ -2,6 +2,7 @@ pub mod auth;
 pub mod cart;
 pub mod health;
 pub mod images;
+pub mod insight;
 pub mod orders;
 pub mod payments;
 pub mod products;

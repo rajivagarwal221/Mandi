@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use adapters::{
-    bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger, mongo::ProductRepo,
-    positions::Positions, razorpay::Razorpay, search::SearchIndex, tracks::Tracks,
+    analytics::Analytics, bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger,
+    live::Live, mongo::ProductRepo, positions::Positions, razorpay::Razorpay, search::SearchIndex,
+    tracks::Tracks,
 };
 use auth::{LoginLimiter, SessionStore};
 use sqlx::PgPool;
@@ -28,6 +29,10 @@ pub struct AppState {
     /// TigerBeetle and Razorpay. `None` when the `money` profile is off or the
     /// Razorpay test keys aren't set; money routes then answer 503.
     pub money: Option<Money>,
+    /// Sales reports in ClickHouse, and live views in RisingWave. `None` when
+    /// the `insight` profile is off; those pages then answer 503.
+    pub analytics: Option<Analytics>,
+    pub live: Option<Live>,
     /// The built web app (`trunk build`), served for non-API paths.
     pub web_dist: Option<PathBuf>,
 }

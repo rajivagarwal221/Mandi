@@ -1,12 +1,27 @@
 //! Prices: the API stores integer paise; people read and type rupees.
 
-/// `45050` → `"₹450.50"`, `45000` → `"₹450"`.
+/// `45050` → `"₹450.50"`, `13967000` → `"₹1,39,670"`.
 pub fn rupees(paise: i64) -> String {
+    let whole = grouped(paise / 100);
     if paise % 100 == 0 {
-        format!("₹{}", paise / 100)
+        format!("₹{whole}")
     } else {
-        format!("₹{}.{:02}", paise / 100, paise % 100)
+        format!("₹{whole}.{:02}", paise % 100)
     }
+}
+
+/// Commas the Indian way: the last three digits, then every two.
+fn grouped(n: i64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        let left = digits.len() - i;
+        if i > 0 && left >= 3 && left % 2 == 1 {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
 }
 
 /// What a person types (`"450"`, `"₹450.5"`) → paise. Up to two decimals,
@@ -40,6 +55,10 @@ mod tests {
         assert_eq!(rupees(45_000), "₹450");
         assert_eq!(rupees(45_050), "₹450.50");
         assert_eq!(rupees(5), "₹0.05");
+        assert_eq!(rupees(99_900), "₹999");
+        assert_eq!(rupees(139_150), "₹1,391.50");
+        assert_eq!(rupees(13_967_000), "₹1,39,670");
+        assert_eq!(rupees(1_234_567_800), "₹1,23,45,678");
     }
 
     #[test]

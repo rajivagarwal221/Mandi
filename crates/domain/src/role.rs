@@ -19,6 +19,8 @@ pub enum Permission {
     ManageCatalog,
     /// See, deliver and cancel the shop's orders, and set stock.
     ManageOrders,
+    /// See the shop's late orders and sales reports.
+    ViewInsight,
 }
 
 impl Role {
@@ -26,7 +28,7 @@ impl Role {
         use Permission::*;
         use Role::*;
         match (self, p) {
-            (_, ViewShop) | (_, ManageCatalog) | (_, ManageOrders) => true,
+            (_, ViewShop) | (_, ManageCatalog) | (_, ManageOrders) | (_, ViewInsight) => true,
             (Owner | Manager, EditShop) => true,
             (Owner, ManageMembers) => true,
             (Staff, EditShop) | (Manager | Staff, ManageMembers) => false,

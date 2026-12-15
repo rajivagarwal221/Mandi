@@ -8,6 +8,10 @@ pub const ORDER_PLACED: &str = "order.placed";
 pub const ORDER_PAID: &str = "order.paid";
 pub const ORDER_OUT_FOR_DELIVERY: &str = "order.out_for_delivery";
 pub const DELIVERY_ASSIGNED: &str = "delivery.assigned";
+/// The rider gave the order back, or went silent, before collecting it.
+pub const DELIVERY_RELEASED: &str = "delivery.released";
+pub const RIDER_ON_DUTY: &str = "rider.on_duty";
+pub const RIDER_OFF_DUTY: &str = "rider.off_duty";
 pub const ORDER_DELIVERED: &str = "order.delivered";
 pub const ORDER_CANCELLED: &str = "order.cancelled";
 pub const ORDER_EXPIRED: &str = "order.expired";

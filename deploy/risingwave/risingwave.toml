@@ -1,0 +1,13 @@
+# RisingWave for small data on a laptop. With its defaults it wants about
+# 6.4 GB and refuses to start below that.
+
+[server]
+telemetry_enabled = false
+
+[system]
+# The compactor must have room for more than two of these files.
+sstable_size_mb = 32
+
+[storage]
+# 128 MB of this is the compactor's own cache.
+compactor_memory_limit_mb = 256

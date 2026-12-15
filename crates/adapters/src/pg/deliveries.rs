@@ -4,7 +4,8 @@
 
 use chrono::{DateTime, Utc};
 use domain::{
-    DELIVERY_ASSIGNED, DeliveryStatus, Event, LatLon, OrderId, OrderStatus, REOFFER_MINUTES, UserId,
+    DELIVERY_ASSIGNED, DELIVERY_RELEASED, DeliveryStatus, Event, LatLon, OrderId, OrderStatus,
+    REOFFER_MINUTES, UserId,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -247,16 +248,31 @@ pub async fn accept(pool: &PgPool, order: OrderId, rider: UserId) -> Result<bool
 /// The rider says no, or hands the order back before picking it up: it goes
 /// back to waiting for someone else.
 pub async fn release(pool: &PgPool, order: OrderId, rider: UserId) -> Result<bool, RepoError> {
-    let done = sqlx::query(
-        "update deliveries set status = 'searching', rider_id = null, offered_at = null, \
-         accepted_at = null where order_id = $1 and rider_id = $2 \
-         and status in ('offered','assigned')",
+    let mut tx = pool.begin().await?;
+    let was: Option<String> = sqlx::query_scalar(
+        "select status from deliveries where order_id = $1 and rider_id = $2 \
+         and status in ('offered','assigned') for update",
     )
     .bind(order.0)
     .bind(rider.0)
-    .execute(pool)
+    .fetch_optional(&mut *tx)
     .await?;
-    Ok(done.rows_affected() == 1)
+    let Some(was) = was else {
+        return Ok(false);
+    };
+    sqlx::query(
+        "update deliveries set status = 'searching', rider_id = null, offered_at = null, \
+         accepted_at = null where order_id = $1",
+    )
+    .bind(order.0)
+    .execute(&mut *tx)
+    .await?;
+    if was == DeliveryStatus::Assigned.as_str() {
+        let payload = json!({ "order_id": order, "rider_id": rider });
+        orders::write_outbox(&mut tx, &Event::new(DELIVERY_RELEASED, order.0, payload)).await?;
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// Takes back offers nobody answered within `secs`. Returns how many.

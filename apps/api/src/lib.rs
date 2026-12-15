@@ -77,6 +77,9 @@ pub fn router(state: AppState) -> Router {
             "/shops/{id}/location",
             put(routes::zones::set_shop_location),
         )
+        .route("/shops/{id}/insight/late", get(routes::insight::late))
+        .route("/shops/{id}/insight/sales", get(routes::insight::sales))
+        .route("/admin/insight", get(routes::insight::admin))
         .route("/zones", get(routes::zones::list))
         .route("/admin/zones", post(routes::zones::create))
         .route(

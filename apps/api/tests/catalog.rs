@@ -45,6 +45,8 @@ async fn base_state(pool: PgPool) -> AppState {
         cookie_secure: false,
         catalog: None,
         money: None,
+        analytics: None,
+        live: None,
         web_dist: None,
     }
 }

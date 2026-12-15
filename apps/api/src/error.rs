@@ -111,6 +111,10 @@ fn message(code: &str) -> &'static str {
         "already_picked_up" => "You already have this order.",
         "order_cancelled" => "This order was cancelled.",
         "rider_assigned" => "A rider is delivering this order.",
+        "insight_unavailable" => {
+            "This report is offline right now. Orders and payments still work."
+        }
+        "invalid_dates" => "Choose a start and end day, at most 92 days apart.",
         _ => "Something went wrong on our side.",
     }
 }

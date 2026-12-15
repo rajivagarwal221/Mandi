@@ -51,3 +51,17 @@ impl From<sqlx::Error> for RepoError {
         RepoError::Db(err)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Databases remember the exact bytes of every migration they have run, so
+    /// a checkout that changes line endings stops the API from starting. See
+    /// `.gitattributes`.
+    #[test]
+    fn migrations_keep_their_line_endings() {
+        for m in super::MIGRATOR.iter() {
+            let windows = m.sql.as_str().contains("\r\n");
+            assert_eq!(windows, m.version == 2, "migration {}", m.version);
+        }
+    }
+}

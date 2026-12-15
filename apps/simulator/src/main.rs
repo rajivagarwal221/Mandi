@@ -1,18 +1,22 @@
 //! `simulator seed` adds delivery zones; `simulator riders` runs pretend
-//! riders against a local API until you press Ctrl+C.
+//! riders against a local API until you press Ctrl+C; `simulator sales` makes
+//! up past sales for a shop's reports.
 
 use std::time::Duration;
 
-use adapters::pg::{MIGRATOR, RepoError, orders, zones};
+use adapters::{
+    analytics::Analytics,
+    pg::{MIGRATOR, RepoError, orders, zones},
+};
 use anyhow::{Context, bail};
-use domain::LatLon;
+use domain::{LatLon, ShopId};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 use reqwest::{Client, RequestBuilder, StatusCode, header};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use simulator::{Job, Move, ZONES, decide, ride};
+use simulator::{Job, Move, ZONES, decide, past_sales, ride};
 
-const USAGE: &str = "usage: simulator seed\n       simulator riders [--count N] [--speed X]";
+const USAGE: &str = "usage: simulator seed\n       simulator riders [--count N] [--speed X]\n       simulator sales --shop ID [--days N]";
 const TICK: Duration = Duration::from_secs(2);
 /// About 22 km/h, a scooter in Mumbai traffic.
 const METRES_PER_SEC: f64 = 6.0;
@@ -26,6 +30,17 @@ async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("seed") if args.len() == 1 => seed().await,
+        Some("sales") => {
+            let (mut shop, mut days) = (None, 30);
+            for pair in args[1..].chunks(2) {
+                match pair {
+                    [name, v] if name == "--shop" => shop = Some(ShopId(v.parse().context(USAGE)?)),
+                    [name, v] if name == "--days" => days = v.parse().context(USAGE)?,
+                    _ => bail!(USAGE),
+                }
+            }
+            sales(shop.context(USAGE)?, days).await
+        }
         Some("riders") => {
             let (count, speed) = options(&args[1..])?;
             riders(count, speed).await
@@ -67,12 +82,37 @@ async fn seed() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Writes made-up sales straight to ClickHouse, not to the event log: that is
+/// Mandi's permanent history. `projector rebuild analytics` removes them.
+async fn sales(shop: ShopId, days: u32) -> anyhow::Result<()> {
+    if !(1..=92).contains(&days) {
+        bail!("--days must be 1 to 92");
+    }
+    let var = |k: &str| std::env::var(k).with_context(|| format!("{k} must be set"));
+    let url = var("CLICKHOUSE_URL")?;
+    if !is_local(&url)? {
+        bail!("the simulator only writes to this machine, not {url}");
+    }
+    let pool = sqlx::PgPool::connect(&var("DATABASE_URL")?).await?;
+    let areas: Vec<_> = zones::list(&pool).await?.iter().map(|z| z.id).collect();
+    let (user, password) = (var("CLICKHOUSE_USER")?, var("CLICKHOUSE_PASSWORD")?);
+    let db = Analytics::connect(&url, &user, &password, &var("CLICKHOUSE_DB")?).await?;
+    let made_up = past_sales(shop, &areas, days, chrono::Utc::now(), SEED);
+    db.record_all(&made_up).await?;
+    println!("added {} made-up sales over {days} days", made_up.len());
+    println!("to remove them: cargo run -p projector -- rebuild analytics");
+    Ok(())
+}
+
+fn is_local(url: &str) -> anyhow::Result<bool> {
+    let url = reqwest::Url::parse(url)?;
+    let host = url.host_str().unwrap_or_default();
+    Ok(matches!(host, "127.0.0.1" | "localhost" | "[::1]"))
+}
+
 async fn riders(count: usize, speed: f64) -> anyhow::Result<()> {
     let base = std::env::var("SIM_API_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".to_owned());
-    let local = reqwest::Url::parse(&base)?
-        .host_str()
-        .is_some_and(|h| matches!(h, "127.0.0.1" | "localhost" | "[::1]"));
-    if !local {
+    if !is_local(&base)? {
         bail!("the simulator only runs against this machine, not {base}");
     }
     // Pretend customers read their code out; here that means looking it up in

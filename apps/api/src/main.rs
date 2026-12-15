@@ -1,6 +1,7 @@
 use adapters::{
-    bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger, mongo::ProductRepo, pg::users,
-    positions::Positions, razorpay::Razorpay, search::SearchIndex, tracks::Tracks,
+    analytics::Analytics, bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger,
+    live::Live, mongo::ProductRepo, pg::users, positions::Positions, razorpay::Razorpay,
+    search::SearchIndex, tracks::Tracks,
 };
 use api::{
     AppState, Catalog, Money,
@@ -98,6 +99,27 @@ async fn main() {
             None
         }
     };
+    let analytics = match &config.clickhouse {
+        Some(c) => Analytics::connect(&c.url, &c.user, &c.password, &c.database)
+            .await
+            .inspect_err(
+                |e| tracing::warn!(error = %e, "ClickHouse unreachable; sales reports are off"),
+            )
+            .ok(),
+        None => None,
+    };
+    let live = match (&config.risingwave, &nats) {
+        (Some((url, addr)), Some(client)) => {
+            tracing::info!("connecting live views (the first time takes about 20 seconds)");
+            connect_live(url, addr, client.clone())
+                .await
+                .inspect_err(
+                    |e| tracing::warn!(error = %e, "RisingWave unreachable; live views are off"),
+                )
+                .ok()
+        }
+        _ => None,
+    };
     let web_dist = config
         .web_dist
         .clone()
@@ -117,6 +139,8 @@ async fn main() {
         cookie_secure: config.cookie_secure,
         catalog,
         money,
+        analytics,
+        live,
         web_dist,
     };
 
@@ -174,6 +198,15 @@ async fn admin_command(pool: &sqlx::PgPool, cmd: &str) {
 fn fail(what: &str, err: impl std::fmt::Display) -> ! {
     eprintln!("{what}: {err}");
     std::process::exit(1);
+}
+
+/// Connects RisingWave and creates its views if needed. Gives up after a
+/// while, so a stuck engine can't stop the API from starting.
+async fn connect_live(url: &str, addr: &str, nats: async_nats::Client) -> anyhow::Result<Live> {
+    let bus = EventBus::connect(nats, "mandi").await?;
+    let (stream, prefix) = (bus.stream_name(), bus.prefix());
+    let connect = Live::connect(url, addr, stream, prefix, "live");
+    tokio::time::timeout(std::time::Duration::from_secs(90), connect).await?
 }
 
 /// Connects MongoDB, Garage, Meilisearch and the event stream.

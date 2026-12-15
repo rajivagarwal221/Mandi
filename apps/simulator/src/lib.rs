@@ -1,7 +1,10 @@
 //! Pretend riders. They use the same HTTP API as the rider app, so a demo
 //! with them exercises the real thing.
 
-use domain::{DeliveryStatus, LatLon, OrderId};
+use adapters::analytics::{Sale, SoldLine};
+use chrono::{DateTime, Duration, Utc};
+use domain::{DeliveryStatus, LatLon, OrderId, ProductId, ShopId, ZoneId};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 use serde::Deserialize;
 
 /// Close enough to hand something over.
@@ -95,6 +98,78 @@ pub fn ride(from: LatLon, to: LatLon, metres: f64) -> LatLon {
     LatLon::new(between(from.lat(), to.lat()), between(from.lon(), to.lon())).unwrap_or(to)
 }
 
+/// What the pretend shop sells: name, price in paise, and how popular it is.
+const GOODS: [(&str, i64, u32); 5] = [
+    ("Red roses (12 stems)", 45_000, 5),
+    ("Marigold garland", 12_000, 4),
+    ("Lilies (6 stems)", 60_000, 2),
+    ("Mixed bouquet", 85_000, 2),
+    ("Orchid in a pot", 140_000, 1),
+];
+/// Orders per day at each hour in India, 0 to 23: quiet nights, a morning
+/// rush and a bigger evening one.
+const BUSY: [u32; 24] = [
+    0, 0, 0, 0, 0, 0, 1, 2, 4, 5, 4, 3, 2, 2, 2, 3, 4, 6, 8, 7, 5, 2, 1, 0,
+];
+
+/// Made-up deliveries for the last `days` days. The same arguments always
+/// give the same times, goods and amounts.
+pub fn past_sales(
+    shop: ShopId,
+    areas: &[ZoneId],
+    days: u32,
+    now: DateTime<Utc>,
+    seed: u64,
+) -> Vec<Sale> {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let goods = GOODS.map(|g| (ProductId::new(), g));
+    let total: u32 = GOODS.iter().map(|g| g.2).sum();
+    let india = Duration::minutes(330);
+    let midnight = (now + india)
+        .date_naive()
+        .and_time(chrono::NaiveTime::MIN)
+        .and_utc()
+        - india;
+    let mut sales = Vec::new();
+    for back in 0..i64::from(days) {
+        for (hour, &busy) in (0_i64..).zip(&BUSY) {
+            for _ in 0..rng.random_range(0..=busy) {
+                let minute = rng.random_range(0..60);
+                let mut pick = rng.random_range(0..total);
+                let area = rng.random_range(0..areas.len().max(1));
+                let qty = rng.random_range(1..=2);
+                let delivered_at = midnight - Duration::days(back)
+                    + Duration::hours(hour)
+                    + Duration::minutes(minute);
+                let chosen = goods.iter().find(|(_, g)| {
+                    let here = pick < g.2;
+                    pick = pick.saturating_sub(g.2);
+                    here
+                });
+                let Some((product, (title, price_paise, _))) = chosen else {
+                    continue;
+                };
+                if delivered_at > now {
+                    continue;
+                }
+                sales.push(Sale {
+                    order: OrderId::new(),
+                    shop,
+                    zone: areas.get(area).copied(),
+                    delivered_at,
+                    lines: vec![SoldLine {
+                        product: *product,
+                        title: (*title).to_owned(),
+                        qty,
+                        price_paise: *price_paise,
+                    }],
+                });
+            }
+        }
+    }
+    sales
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,6 +201,29 @@ mod tests {
         let j = job(DeliveryStatus::PickedUp);
         assert_eq!(decide(Some(&j), shop), Move::Towards(home));
         assert_eq!(decide(Some(&j), home), Move::Step(j.order_id, "deliver"));
+    }
+
+    #[test]
+    fn made_up_sales_repeat_and_never_come_from_the_future() {
+        let now: DateTime<Utc> = "2026-12-16T08:30:00Z".parse().unwrap();
+        let shop = ShopId::new();
+        let make = || past_sales(shop, &[ZoneId::new()], 30, now, 7);
+        let (a, b) = (make(), make());
+        let shape = |s: &[Sale]| -> Vec<_> {
+            s.iter()
+                .map(|s| (s.delivered_at, s.lines[0].title.clone(), s.lines[0].qty))
+                .collect()
+        };
+        assert_eq!(shape(&a), shape(&b));
+        assert!(a.len() > 500, "{}", a.len());
+        assert!(a.iter().all(|s| s.delivered_at <= now && s.shop == shop));
+        let earliest = now - Duration::days(30);
+        assert!(a.iter().all(|s| s.delivered_at > earliest));
+        assert!(
+            past_sales(shop, &[], 1, now, 7)
+                .iter()
+                .all(|s| s.zone.is_none())
+        );
     }
 
     #[test]

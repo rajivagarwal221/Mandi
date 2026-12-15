@@ -1,0 +1,5 @@
+# sqlx records each migration's exact bytes, so Git must never change their
+# line endings: the API would refuse to start with "previously applied but has
+# been modified". 0002 was first applied with Windows endings and keeps them.
+crates/adapters/migrations/*.sql text eol=lf
+crates/adapters/migrations/0002_orders.sql text eol=crlf

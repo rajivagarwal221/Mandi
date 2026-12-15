@@ -104,3 +104,20 @@ button.small, .button.small { padding: 6px 10px; min-height: 36px; }
 .code { font-size: 1.1rem; margin: 8px 0 0; }
 .code strong { font-size: 1.6rem; letter-spacing: .2em; }
 .line form.row { flex-basis: 100%; }
+
+/* Phase 4: reports. One series, so one colour; every bar has its number in text. */
+.late { color: var(--danger); }
+.figure { font-size: 2rem; font-weight: 700; margin: 8px 0 0; }
+.tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+.bars { list-style: none; padding: 0; margin: 8px 0 16px; }
+.bars li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 6px 0; }
+.bars .name { overflow-wrap: anywhere; }
+.bars .bar { grid-column: 1 / -1; height: 10px; background: var(--accent); border-radius: 0 4px 4px 0; }
+.hours { display: flex; align-items: stretch; gap: 2px; height: 120px; border-bottom: 1px solid var(--line); }
+.hour { flex: 1; display: flex; align-items: flex-end; }
+.hour span { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; }
+.hour:hover, .bars li:hover { background: var(--paper); }
+.hour-axis { display: grid; grid-template-columns: repeat(4, 1fr); color: var(--muted); font-size: .8rem; }
+table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+summary { cursor: pointer; color: var(--accent); min-height: 44px; display: flex; align-items: center; }

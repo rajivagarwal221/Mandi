@@ -15,7 +15,7 @@ async fn check(fut: impl Future<Output = bool>) -> &'static str {
     }
 }
 
-/// Each engine is "ok" or "down"; catalog, money and delivery engines are "off" when
+/// Each engine is "ok" or "down"; the other engines are "off" when
 /// their profile isn't configured, which does not make the API unhealthy.
 pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
     let postgres =
@@ -44,6 +44,14 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
         Some(t) => check(async { t.ping().await.is_ok() }).await,
         None => "off",
     };
+    let clickhouse = match &state.analytics {
+        Some(a) => check(async { a.ping().await.is_ok() }).await,
+        None => "off",
+    };
+    let risingwave = match &state.live {
+        Some(l) => check(async { l.ping().await.is_ok() }).await,
+        None => "off",
+    };
     let parts = [
         postgres,
         redis,
@@ -53,6 +61,8 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
         garage,
         tigerbeetle,
         questdb,
+        clickhouse,
+        risingwave,
     ];
     let status = if parts.contains(&"down") {
         StatusCode::SERVICE_UNAVAILABLE
@@ -65,6 +75,7 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
             "postgres": postgres, "redis": redis, "nats": nats,
             "mongo": mongo, "meilisearch": meilisearch, "garage": garage,
             "tigerbeetle": tigerbeetle, "questdb": questdb,
+            "clickhouse": clickhouse, "risingwave": risingwave,
         })),
     )
 }

@@ -2,7 +2,11 @@ use leptos::{ev::SubmitEvent, html, prelude::*, task::spawn_local};
 use leptos_router::hooks::use_params_map;
 use serde_json::json;
 
-use super::{ErrorLine, Notice, Photo, shop_orders::ShopOrders};
+use super::{
+    ErrorLine, Notice, Photo,
+    insight::{LateOrders, Sales},
+    shop_orders::ShopOrders,
+};
 use crate::{
     api,
     map::{Area, Map, Pin, Point, Scene},
@@ -55,7 +59,9 @@ pub fn ShopPage() -> impl IntoView {
                     view! {
                     <h1>{s.name}</h1>
                     <p class="muted">"Your role: " {s.role} " · " <a href=format!("/store/{}", shop_id())>"Open the shop page customers see"</a></p>
+                    <LateOrders shop_id=shop_id()/>
                     <ShopOrders shop_id=shop_id()/>
+                    <Sales shop_id=shop_id()/>
                     {can_edit.then(|| view! { <Location shop_id=shop_id() store=stock/> })}
                     <AddProduct shop_id=shop_id() changed=changed/>
                     <h2>"Products"</h2>

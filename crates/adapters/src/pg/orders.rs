@@ -62,6 +62,8 @@ pub struct Order {
     pub payment_id: Option<String>,
     /// `None` on orders placed before Phase 3.
     pub drop_off: Option<DropOff>,
+    /// The zone it is delivered in; `None` on those same old orders.
+    pub zone_id: Option<ZoneId>,
     pub created_at: DateTime<Utc>,
     pub lines: Vec<OrderLine>,
 }
@@ -89,6 +91,7 @@ struct OrderRow {
     drop_address: Option<String>,
     drop_lat: Option<f64>,
     drop_lon: Option<f64>,
+    zone_id: Option<Uuid>,
     created_at: DateTime<Utc>,
 }
 
@@ -106,7 +109,7 @@ macro_rules! order_cols {
     () => {
         "id, shop_id, customer_id, status, subtotal_paise, delivery_paise, total_paise, \
          payment_link_id, payment_url, payment_id, drop_address, st_y(drop_point) as drop_lat, \
-         st_x(drop_point) as drop_lon, created_at"
+         st_x(drop_point) as drop_lon, zone_id, created_at"
     };
 }
 
@@ -148,6 +151,7 @@ fn assemble(rows: Vec<OrderRow>, lines: Vec<LineRow>) -> Result<Vec<Order>, Repo
                 payment_url: r.payment_url,
                 payment_id: r.payment_id,
                 drop_off,
+                zone_id: r.zone_id.map(ZoneId),
                 created_at: r.created_at,
                 lines: by_order.remove(&r.id).unwrap_or_default(),
             })

@@ -183,6 +183,8 @@ pub async fn rig_with(pool: PgPool, money_on: bool) -> Rig {
         cookie_secure: false,
         catalog: Some(catalog.clone()),
         money,
+        analytics: None,
+        live: None,
         web_dist: None,
     };
     Rig {

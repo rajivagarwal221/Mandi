@@ -29,6 +29,8 @@ async fn app(pool: PgPool) -> Router {
         cookie_secure: false,
         catalog: None,
         money: None,
+        analytics: None,
+        live: None,
         web_dist: None,
     })
 }
