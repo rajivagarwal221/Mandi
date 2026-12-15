@@ -2,7 +2,7 @@ use leptos::{ev::SubmitEvent, html, prelude::*, task::spawn_local};
 use leptos_router::hooks::use_params_map;
 use serde_json::json;
 
-use super::{ErrorLine, Notice, Photo};
+use super::{ErrorLine, Notice, Photo, shop_orders::ShopOrders};
 use crate::{api, money};
 
 const MAX_PHOTO_BYTES: f64 = 5.0 * 1024.0 * 1024.0;
@@ -19,7 +19,24 @@ pub fn ShopPage() -> impl IntoView {
         let id = shop_id();
         async move { api::get::<Vec<api::Product>>(&format!("/shops/{id}/products")).await }
     });
-    let changed = Callback::new(move |()| products.refetch());
+    // What's on the shelf, from the shop's public page.
+    let stock = LocalResource::new(move || {
+        let id = shop_id();
+        async move { api::get::<api::Store>(&format!("/shops/{id}/catalog")).await }
+    });
+    let stock_of = move |pid: &str| -> Option<i64> {
+        stock
+            .get()?
+            .ok()?
+            .products
+            .into_iter()
+            .find(|p| p.id == pid)
+            .map(|p| p.stock)
+    };
+    let changed = Callback::new(move |()| {
+        products.refetch();
+        stock.refetch();
+    });
 
     view! {
         <section>
@@ -31,7 +48,8 @@ pub fn ShopPage() -> impl IntoView {
                 Some(Err(e)) => view! { <ErrorLine message=e.message/> }.into_any(),
                 Some(Ok(s)) => view! {
                     <h1>{s.name}</h1>
-                    <p class="muted">"Your role: " {s.role}</p>
+                    <p class="muted">"Your role: " {s.role} " · " <a href=format!("/store/{}", shop_id())>"Open the shop page customers see"</a></p>
+                    <ShopOrders shop_id=shop_id()/>
                     <AddProduct shop_id=shop_id() changed=changed/>
                     <h2>"Products"</h2>
                     {move || match products.get() {
@@ -42,8 +60,12 @@ pub fn ShopPage() -> impl IntoView {
                         }
                         Some(Ok(list)) => view! {
                             <ul class="grid">
-                                {list.into_iter().map(|p| view! {
-                                    <ProductCard shop_id=shop_id() product=p changed=changed/>
+                                {list.into_iter().map(|p| {
+                                    let pid = p.id.clone();
+                                    view! {
+                                        <ProductCard shop_id=shop_id() product=p changed=changed
+                                            stock=Signal::derive(move || stock_of(&pid))/>
+                                    }
                                 }).collect_view()}
                             </ul>
                         }.into_any(),
@@ -117,7 +139,12 @@ fn AddProduct(shop_id: String, changed: Callback<()>) -> impl IntoView {
 }
 
 #[component]
-fn ProductCard(shop_id: String, product: api::Product, changed: Callback<()>) -> impl IntoView {
+fn ProductCard(
+    shop_id: String,
+    product: api::Product,
+    changed: Callback<()>,
+    stock: Signal<Option<i64>>,
+) -> impl IntoView {
     let file_input = NodeRef::<html::Input>::new();
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
@@ -149,6 +176,28 @@ fn ProductCard(shop_id: String, product: api::Product, changed: Callback<()>) ->
             input.set_value("");
         });
     };
+    let stock_input = RwSignal::new(String::new());
+    let stock_path = format!("/shops/{shop_id}/stock/{}", product.id);
+    let on_stock = move |ev: SubmitEvent| {
+        ev.prevent_default();
+        let Ok(qty) = stock_input.get_untracked().trim().parse::<i64>() else {
+            error.set(Some("Enter how many you have, like 10.".to_owned()));
+            return;
+        };
+        let path = stock_path.clone();
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match api::put(&path, &json!({ "qty": qty })).await {
+                Ok(()) => {
+                    stock_input.set(String::new());
+                    changed.run(());
+                }
+                Err(e) => error.set(Some(e.message)),
+            }
+            busy.set(false);
+        });
+    };
     let on_delete = move |_| {
         let path = base.clone();
         busy.set(true);
@@ -166,7 +215,18 @@ fn ProductCard(shop_id: String, product: api::Product, changed: Callback<()>) ->
             <Photo key=product.images.first().cloned() alt=product.title.clone()/>
             <h3>{product.title.clone()}</h3>
             <p class="price">{money::rupees(product.price_paise)}</p>
-            <p class="muted">{format!("{photos} of 5 photos")}</p>
+            <p class="muted">{format!("{photos} of 5 photos")} " · "
+                {move || match stock.get() {
+                    Some(n) => format!("{n} in stock"),
+                    None => "stock …".to_owned(),
+                }}
+            </p>
+            <form class="row tight" on:submit=on_stock>
+                <input inputmode="numeric" placeholder="Stock" aria-label="Units in stock"
+                    prop:value=move || stock_input.get()
+                    on:input=move |ev| stock_input.set(event_target_value(&ev))/>
+                <button type="submit" class="secondary small" disabled=move || busy.get()>"Set"</button>
+            </form>
             <label class="button secondary" class:disabled={move || busy.get() || photos >= 5}>
                 {move || if busy.get() { "Working…" } else { "Add photo" }}
                 <input type="file" class="visually-hidden" accept="image/jpeg,image/png,image/webp"

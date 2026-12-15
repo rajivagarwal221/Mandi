@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use adapters::{bus::EventBus, images::ImageStore, mongo::ProductRepo, search::SearchIndex};
+use adapters::{
+    bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger, mongo::ProductRepo,
+    razorpay::Razorpay, search::SearchIndex,
+};
 use auth::{LoginLimiter, SessionStore};
 use sqlx::PgPool;
 
@@ -10,11 +13,16 @@ pub struct AppState {
     pub pool: PgPool,
     pub sessions: SessionStore,
     pub limiter: LoginLimiter,
+    /// Carts in Redis (core profile).
+    pub cart: Cart,
     pub nats: Option<async_nats::Client>,
     pub cookie_secure: bool,
     /// The Phase 1 engines. `None` when the `catalog` profile is off; catalog
     /// routes then answer 503 and everything else keeps working.
     pub catalog: Option<Catalog>,
+    /// TigerBeetle and Razorpay. `None` when the `money` profile is off or the
+    /// Razorpay test keys aren't set; money routes then answer 503.
+    pub money: Option<Money>,
     /// The built web app (`trunk build`), served for non-API paths.
     pub web_dist: Option<PathBuf>,
 }
@@ -27,4 +35,17 @@ pub struct Catalog {
     pub images: ImageStore,
     pub search: SearchIndex,
     pub bus: EventBus,
+}
+
+/// Payments (Razorpay test mode) and balances (TigerBeetle).
+#[derive(Clone)]
+pub struct Money {
+    pub ledger: Ledger,
+    pub razorpay: Razorpay,
+    /// Signs the browser callback after paying.
+    pub key_secret: String,
+    /// Signs webhooks; empty means webhooks are refused.
+    pub webhook_secret: String,
+    /// Where the browser can reach this API, for Razorpay's callback URL.
+    pub public_url: String,
 }

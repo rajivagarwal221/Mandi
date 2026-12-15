@@ -1,6 +1,10 @@
 pub mod auth;
+pub mod cart;
 pub mod health;
 pub mod images;
+pub mod orders;
+pub mod payments;
 pub mod products;
 pub mod search;
 pub mod shops;
+pub mod store;

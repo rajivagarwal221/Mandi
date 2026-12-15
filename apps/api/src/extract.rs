@@ -122,6 +122,20 @@ impl<S: Send + Sync> FromRequestParts<S> for ProductPath {
     }
 }
 
+/// An order id from `/orders/{oid}` or `/shops/{id}/orders/{oid}`.
+#[derive(Debug, Clone, Copy)]
+pub struct OrderPath(pub domain::OrderId);
+
+impl<S: Send + Sync> FromRequestParts<S> for OrderPath {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        Ok(OrderPath(domain::OrderId(
+            path_uuid(parts, state, "oid").await?,
+        )))
+    }
+}
+
 /// Reads the named path parameter as a UUID, so extractors work on routes
 /// with several parameters.
 async fn path_uuid<S: Send + Sync>(

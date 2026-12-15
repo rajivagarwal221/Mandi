@@ -15,8 +15,8 @@ async fn check(fut: impl Future<Output = bool>) -> &'static str {
     }
 }
 
-/// Each engine is "ok" or "down"; catalog engines are "off" when the catalog
-/// profile isn't configured, which does not make the API unhealthy.
+/// Each engine is "ok" or "down"; catalog and money engines are "off" when
+/// their profile isn't configured, which does not make the API unhealthy.
 pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
     let postgres =
         check(async { sqlx::query("select 1").execute(&state.pool).await.is_ok() }).await;
@@ -36,7 +36,19 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
         ),
         None => ("off", "off", "off"),
     };
-    let parts = [postgres, redis, nats, mongo, meilisearch, garage];
+    let tigerbeetle = match &state.money {
+        Some(m) => check(async { m.ledger.ping().await.is_ok() }).await,
+        None => "off",
+    };
+    let parts = [
+        postgres,
+        redis,
+        nats,
+        mongo,
+        meilisearch,
+        garage,
+        tigerbeetle,
+    ];
     let status = if parts.contains(&"down") {
         StatusCode::SERVICE_UNAVAILABLE
     } else {
@@ -47,6 +59,7 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
         Json(json!({
             "postgres": postgres, "redis": redis, "nats": nats,
             "mongo": mongo, "meilisearch": meilisearch, "garage": garage,
+            "tigerbeetle": tigerbeetle,
         })),
     )
 }

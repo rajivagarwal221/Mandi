@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/domain", "crates/adapters", "crates/auth", "apps/api", "apps/projector", "apps/web"]
+members = ["crates/domain", "crates/adapters", "crates/auth", "apps/api", "apps/projector", "apps/relay", "apps/web"]
 
 [workspace.package]
 edition = "2024"
+
+# Money is integer arithmetic: an overflow must stop the program, not wrap
+# (TigerBeetle client guidance).
+[profile.release]
+overflow-checks = true

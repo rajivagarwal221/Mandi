@@ -21,10 +21,10 @@ jobs:
         with:
           tool: trunk
 
-      - name: Start engines (core + catalog profiles)
+      - name: Start engines (core + catalog + money profiles)
         run: |
           cp .env.example .env
-          docker compose -f deploy/compose.yaml --env-file .env --profile core --profile catalog up -d --wait
+          docker compose -f deploy/compose.yaml --env-file .env --profile core --profile catalog --profile money up -d --wait
           bash deploy/garage/setup.sh
 
       - name: Format

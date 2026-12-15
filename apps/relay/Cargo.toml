@@ -1,0 +1,21 @@
+[package]
+name = "relay"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+adapters = { version = "0.1.0", path = "../../crates/adapters" }
+anyhow = "1.0.105"
+async-nats = "0.53"
+dotenvy = "0.15.7"
+serde_json = "1.0.157"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }
+tokio = { version = "1.54.2", features = ["full"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+domain = { version = "0.1.0", path = "../../crates/domain" }
+futures = "0.3.34"
+serde_json = "1"
+uuid = { version = "1.29.3", features = ["v7"] }

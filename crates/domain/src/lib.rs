@@ -3,14 +3,21 @@
 mod error;
 mod event;
 mod ids;
+mod order;
 mod product;
 mod role;
 mod shop;
 mod user;
 
 pub use error::DomainError;
-pub use event::{Event, PRODUCT_DELETED, PRODUCT_UPSERTED};
+pub use event::{
+    Event, ORDER_CANCELLED, ORDER_DELIVERED, ORDER_EXPIRED, ORDER_PAID, ORDER_PLACED,
+    PRODUCT_DELETED, PRODUCT_UPSERTED,
+};
 pub use ids::{ShopId, UserId};
+pub use order::{
+    COMMISSION_PERCENT, DELIVERY_FEE_PAISE, OrderId, OrderStatus, Quantity, Split, split,
+};
 pub use product::{
     Attributes, Description, PricePaise, Product, ProductDeleted, ProductId, ProductTitle,
 };

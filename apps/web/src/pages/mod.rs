@@ -1,7 +1,10 @@
 pub mod auth;
+pub mod orders;
 pub mod search;
 pub mod shop;
+pub mod shop_orders;
 pub mod shops;
+pub mod store;
 
 use leptos::prelude::*;
 

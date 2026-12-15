@@ -48,6 +48,7 @@ pub fn SearchPage() -> impl IntoView {
                                     <Photo key=h.image.clone() alt=h.title.clone()/>
                                     <h3>{h.title}</h3>
                                     <p class="price">{money::rupees(h.price_paise)}</p>
+                                    <a class="button secondary" href=format!("/store/{}", h.shop_id)>"Open shop"</a>
                                 </li>
                             }).collect_view()}
                         </ul>

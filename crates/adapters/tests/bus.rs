@@ -34,3 +34,40 @@ async fn publish_lands_in_stream() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn publish_raw_dedupes_on_message_id() {
+    let prefix = format!("t{}", Uuid::now_v7().simple());
+    let bus = EventBus::connect(
+        async_nats::connect(std::env::var("NATS_URL").unwrap())
+            .await
+            .unwrap(),
+        &prefix,
+    )
+    .await
+    .unwrap();
+    let id = Uuid::now_v7();
+    assert!(
+        !bus.publish_raw("order.placed", id, b"{}".to_vec())
+            .await
+            .unwrap()
+    );
+    // Same id again (a relay retry after a crash): JetStream drops it.
+    assert!(
+        bus.publish_raw("order.placed", id, b"{}".to_vec())
+            .await
+            .unwrap()
+    );
+    let info = bus
+        .jetstream()
+        .get_stream(bus.stream_name())
+        .await
+        .unwrap()
+        .cached_info()
+        .clone();
+    assert_eq!(info.state.messages, 1);
+    bus.jetstream()
+        .delete_stream(bus.stream_name())
+        .await
+        .unwrap();
+}

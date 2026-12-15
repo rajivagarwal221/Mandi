@@ -10,6 +10,8 @@ pub struct Config {
     pub cookie_secure: bool,
     /// Present when `MONGO_URL` is set (the `catalog` profile is in use).
     pub catalog: Option<CatalogConfig>,
+    /// Present when `TB_ADDRESS` is set (the `money` profile is in use).
+    pub money: Option<MoneyConfig>,
     /// Folder holding the built web app; served only if it exists.
     pub web_dist: Option<PathBuf>,
 }
@@ -25,6 +27,17 @@ pub struct CatalogConfig {
     pub s3_bucket: String,
     pub s3_access_key_id: String,
     pub s3_secret_access_key: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MoneyConfig {
+    pub tb_address: String,
+    pub razorpay_api_base: String,
+    /// Test-mode keys; payments stay off until both are set.
+    pub razorpay_key_id: Option<String>,
+    pub razorpay_key_secret: Option<String>,
+    pub razorpay_webhook_secret: Option<String>,
+    pub public_url: String,
 }
 
 fn var(name: &str) -> Result<String, String> {
@@ -57,13 +70,25 @@ impl Config {
             }),
             Err(_) => None,
         };
+        let bind_addr = var("BIND_ADDR")?;
+        let opt = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        let money = opt("TB_ADDRESS").map(|tb_address| MoneyConfig {
+            tb_address,
+            razorpay_api_base: opt("RAZORPAY_API_BASE")
+                .unwrap_or_else(|| "https://api.razorpay.com".to_owned()),
+            razorpay_key_id: opt("RAZORPAY_KEY_ID"),
+            razorpay_key_secret: opt("RAZORPAY_KEY_SECRET"),
+            razorpay_webhook_secret: opt("RAZORPAY_WEBHOOK_SECRET"),
+            public_url: opt("PUBLIC_URL").unwrap_or_else(|| format!("http://{bind_addr}")),
+        });
         Ok(Config {
             database_url: var("DATABASE_URL")?,
             redis_url: var("REDIS_URL")?,
             nats_url: var("NATS_URL")?,
-            bind_addr: var("BIND_ADDR")?,
+            bind_addr,
             cookie_secure,
             catalog,
+            money,
             web_dist: std::env::var("WEB_DIST").ok().map(PathBuf::from),
         })
     }

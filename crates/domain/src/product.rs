@@ -14,7 +14,7 @@ const ATTRIBUTE_KEY_MAX: usize = 40;
 const ATTRIBUTE_VALUE_MAX: usize = 200;
 
 /// Identifies a product. Owned by MongoDB.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ProductId(pub Uuid);
 
