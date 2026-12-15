@@ -118,6 +118,23 @@ services:
       interval: 3s
       timeout: 2s
       retries: 30
+    mem_limit: 1536m
+
+  # ---- Phase 3: delivery ---------------------------------------------------
+  questdb:
+    profiles: ["delivery"]
+    image: questdb/questdb:10.3.0
+    environment:
+      QDB_TELEMETRY_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: "-Xmx512m"
+    # 9000: HTTP (ingest and queries). 127.0.0.1 only: rider GPS history has no password.
+    ports: ["127.0.0.1:9000:9000"]
+    volumes: ["questdata:/var/lib/questdb"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf 'http://127.0.0.1:9000/exec?query=select%201' || wget -qO- 'http://127.0.0.1:9000/exec?query=select%201'"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
     mem_limit: 1g
 
 volumes:
@@ -129,3 +146,4 @@ volumes:
   garagemeta:
   garagedata:
   tbdata:
+  questdata:

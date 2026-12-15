@@ -53,6 +53,23 @@ pub async fn find_by_email(pool: &PgPool, email: &Email) -> Result<Option<UserRe
     Ok(row.map(Into::into))
 }
 
+/// Makes this user a platform admin. `false` if no account uses the email.
+pub async fn make_admin(pool: &PgPool, email: &Email) -> Result<bool, RepoError> {
+    let done = sqlx::query("update users set is_admin = true where email = $1")
+        .bind(email.as_str())
+        .execute(pool)
+        .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+pub async fn is_admin(pool: &PgPool, id: UserId) -> Result<bool, RepoError> {
+    let admin: Option<bool> = sqlx::query_scalar("select is_admin from users where id = $1")
+        .bind(id.0)
+        .fetch_optional(pool)
+        .await?;
+    Ok(admin.unwrap_or(false))
+}
+
 pub async fn find_by_id(pool: &PgPool, id: UserId) -> Result<Option<UserRecord>, RepoError> {
     let row =
         sqlx::query_as::<_, UserRow>("select id, email, password_hash from users where id = $1")

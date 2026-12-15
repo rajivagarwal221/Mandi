@@ -19,4 +19,8 @@ pub enum DomainError {
     InvalidAttributes,
     #[error("quantity must be 1 to 99")]
     InvalidQuantity,
+    #[error("location is not a point on the map")]
+    InvalidLocation,
+    #[error("address must be 1 to 200 characters")]
+    InvalidAddress,
 }

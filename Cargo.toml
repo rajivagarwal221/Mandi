@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/domain", "crates/adapters", "crates/auth", "apps/api", "apps/projector", "apps/relay", "apps/web"]
+members = ["crates/domain", "crates/adapters", "crates/auth", "crates/rider-core", "crates/ui", "apps/api", "apps/projector", "apps/relay", "apps/simulator", "apps/web"]
+# Android app with its own toolchain (apps/rider/README.md).
+exclude = ["apps/rider"]
 
 [workspace.package]
 edition = "2024"

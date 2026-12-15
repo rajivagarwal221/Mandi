@@ -3,7 +3,11 @@ use leptos_router::hooks::use_params_map;
 use serde_json::json;
 
 use super::{ErrorLine, Notice, Photo, shop_orders::ShopOrders};
-use crate::{api, money};
+use crate::{
+    api,
+    map::{Area, Map, Pin, Point, Scene},
+    money,
+};
 
 const MAX_PHOTO_BYTES: f64 = 5.0 * 1024.0 * 1024.0;
 
@@ -46,10 +50,13 @@ pub fn ShopPage() -> impl IntoView {
                     <p class="notice">"Please " <a href="/login">"log in"</a> " to manage this shop."</p>
                 }.into_any(),
                 Some(Err(e)) => view! { <ErrorLine message=e.message/> }.into_any(),
-                Some(Ok(s)) => view! {
+                Some(Ok(s)) => {
+                    let can_edit = s.role != "staff";
+                    view! {
                     <h1>{s.name}</h1>
                     <p class="muted">"Your role: " {s.role} " · " <a href=format!("/store/{}", shop_id())>"Open the shop page customers see"</a></p>
                     <ShopOrders shop_id=shop_id()/>
+                    {can_edit.then(|| view! { <Location shop_id=shop_id() store=stock/> })}
                     <AddProduct shop_id=shop_id() changed=changed/>
                     <h2>"Products"</h2>
                     {move || match products.get() {
@@ -70,7 +77,7 @@ pub fn ShopPage() -> impl IntoView {
                             </ul>
                         }.into_any(),
                     }}
-                }.into_any(),
+                }.into_any()}
             }}
         </section>
     }
@@ -235,5 +242,60 @@ fn ProductCard(
             <button class="danger" on:click=on_delete disabled=move || busy.get()>"Delete"</button>
             {move || error.get().map(|m| view! { <ErrorLine message=m/> })}
         </li>
+    }
+}
+
+/// Owners and managers say where riders collect orders.
+#[component]
+fn Location(
+    shop_id: String,
+    store: LocalResource<Result<api::Store, api::ApiError>>,
+) -> impl IntoView {
+    let zones = LocalResource::new(|| api::get::<Vec<Area>>("/zones"));
+    let error = RwSignal::new(None::<String>);
+    let saved = move || {
+        store
+            .get()
+            .and_then(|s| s.ok())
+            .and_then(|s| s.shop.location)
+    };
+    let scene = Memo::new(move |_| Scene {
+        zones: zones.get().and_then(|z| z.ok()).unwrap_or_default(),
+        route: Vec::new(),
+        pins: saved().map(|p| (Pin::Shop, p)).into_iter().collect(),
+    });
+    let path = StoredValue::new(format!("/shops/{shop_id}/location"));
+    let pick = Callback::new(move |p: Point| {
+        error.set(None);
+        spawn_local(async move {
+            match api::put(&path.get_value(), &p).await {
+                Ok(()) => store.refetch(),
+                Err(e) => error.set(Some(e.message)),
+            }
+        });
+    });
+
+    view! {
+        <div class="panel stack">
+            <h2>"Shop location"</h2>
+            {move || match zones.get() {
+                None => view! { <Notice>"Loading map…"</Notice> }.into_any(),
+                Some(Err(e)) => view! { <ErrorLine message=e.message/> }.into_any(),
+                Some(Ok(z)) if z.is_empty() => {
+                    view! { <Notice>"Mandi has no delivery areas yet. Ask a Mandi admin to add one."</Notice> }.into_any()
+                }
+                Some(Ok(_)) => view! {
+                    <p class="muted">
+                        {move || if saved().is_some() {
+                            "Riders collect orders here. Tap the map to move it."
+                        } else {
+                            "Tap the map where your shop is. You can't take orders until you do."
+                        }}
+                    </p>
+                    <Map scene=scene label="Delivery areas. Tap to set the shop's location." on_pick=pick/>
+                }.into_any(),
+            }}
+            {move || error.get().map(|m| view! { <ErrorLine message=m/> })}
+        </div>
     }
 }

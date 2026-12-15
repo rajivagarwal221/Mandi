@@ -5,6 +5,7 @@ pub mod shop;
 pub mod shop_orders;
 pub mod shops;
 pub mod store;
+pub mod track;
 
 use leptos::prelude::*;
 

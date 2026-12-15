@@ -34,6 +34,7 @@ async fn publishes_in_order_once(pool: PgPool) {
                 price_paise: 100,
                 qty: 1,
             }],
+            destination: None,
         },
     )
     .await

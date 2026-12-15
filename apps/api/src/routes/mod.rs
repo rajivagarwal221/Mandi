@@ -5,6 +5,8 @@ pub mod images;
 pub mod orders;
 pub mod payments;
 pub mod products;
+pub mod riders;
 pub mod search;
 pub mod shops;
 pub mod store;
+pub mod zones;

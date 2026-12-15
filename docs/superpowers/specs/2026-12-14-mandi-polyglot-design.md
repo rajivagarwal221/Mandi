@@ -128,6 +128,8 @@ Payload changes get a new `version`; projectors handle every version they have s
    - **Primary:** the payment link's `callback_url` brings the customer's browser back to `/payments/razorpay/callback`. The browser *can* reach localhost. The API verifies the HMAC-SHA256 signature in the redirect (`hmac` + `sha2`, secret `RAZORPAY_KEY_SECRET`) and rejects anything that doesn't match.
    - **Backup:** a webhook at `/webhooks/razorpay`, verified with `RAZORPAY_WEBHOOK_SECRET`. It is reached through a free Cloudflare quick tunnel (`cloudflared tunnel --url`) only when testing webhooks.
    - Both paths use the same Redis idempotency key (the Razorpay payment id), so a payment is processed once whichever arrives first.
+   - **Trust the money, not only the message (added 2026-12-15).** Besides the signature, the API asks Razorpay whether the payment was captured and for how much. Every minute it also asks about unpaid orders, so a customer who pays and closes the tab is still recorded.
+   - **Refunds are queued in Postgres** with the cancellation and retried until Razorpay confirms them.
    - **A payment for an order already cancelled or expired** is refunded through Razorpay's refund API (test mode), never silently kept.
 5. When payment is confirmed: create **pending** TigerBeetle transfers (Razorpay clearing → shop payable, → platform commission, → rider earnings). Order status: `paid`.
 6. When the order is delivered, **post** the pending transfers. When it is cancelled, **void** them and restock.
@@ -137,6 +139,7 @@ Payload changes get a new `version`; projectors handle every version they have s
 - Riders send GPS every few seconds. The API writes it to QuestDB (history) and Redis GEO (latest position only).
 - Assignment: find free riders within the order's zone (PostGIS `ST_Contains` on the zone, then Redis `GEOSEARCH` by distance), and offer the order to the nearest one.
 - Customer tracking reads the latest position from Redis and the route so far from QuestDB.
+- **Proof (added 2026-12-15).** A pickup needs the rider's recent GPS within 300 m of the shop. A delivery, by a rider or the shop, needs the 4-digit code only the customer can see; five wrong tries lock it for 15 minutes. A rider silent for 5 minutes before pickup loses the order.
 
 ### 7.4 Search
 - Projectors index each product into Meilisearch (words) and Qdrant (meaning).
@@ -275,7 +278,7 @@ Method: fixed seeds, the same dataset for both sides, warm-up runs discarded, at
 - **R2, RisingWave NATS source:** confirm the JetStream connector on the chosen version. If it is missing, the projector forwards events into a RisingWave table instead.
 - **R3, licences:** Cassandra is Apache 2.0. ScyllaDB, its faster C++ rewrite, was not chosen because it moved to a source-available licence in late 2024; it stays a drop-in swap later through the same `scylla` driver. Garage (AGPL), MongoDB (SSPL), Neo4j Community (GPLv3) and Redis 8 (AGPL) are all fine for self-hosted, non-resold use.
 - **R4, laptop memory:** handled by the profiles in section 11.
-- **R5, Tauri Android build on Windows:** needs the Android SDK and NDK. Spike this before Phase 3.
+- **R5, Tauri Android build on Windows:** needs the Android SDK and NDK. Spike this before Phase 3. **Resolved 2026-12-15:** the Phase 3 rider app builds as an APK on Windows with Tauri 2.13.1, NDK 28.2 and JDK 23. GPS uses the official `tauri-plugin-geolocation`, which contains Kotlin; we write none.
 - **R6, reading contacts stays Rust (no Kotlin):** Android's contacts API lives on the Java side of Android, and Tauri mobile plugins are normally written in Kotlin. Mandi does not use Kotlin. Rust calls the Java APIs directly through the `jni` crate: `checkSelfPermission` / `requestPermissions` on the activity, then `ContentResolver.query` on `ContactsContract.CommonDataKinds.Phone`. The permission result comes back to the activity, which Rust can't override, so the app re-checks `checkSelfPermission` when it resumes instead of waiting for a callback. Spike with R5.
 - **R7, free phone verification:** contact matching needs verified phone numbers, and SMS one-time codes usually cost money. Before Phase 5b, find a free option that fits; until one exists, phones stay unverified and contact matching stays off (friend requests by email still work).
 

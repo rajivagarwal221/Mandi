@@ -4,6 +4,8 @@
 use gloo_net::http::{Request, Response};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use crate::map::{Area, Point};
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Me {
     pub email: String,
@@ -49,6 +51,36 @@ pub struct StoreProduct {
 pub struct StoreShop {
     pub id: String,
     pub name: String,
+    /// `None` until the shop says where it is; it can't take orders before that.
+    pub location: Option<Point>,
+    /// The zones it delivers in.
+    pub zones: Vec<Area>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct DropOff {
+    pub address: String,
+    pub at: Point,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct LastSeen {
+    pub at: Point,
+}
+
+/// What the customer's map shows.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Tracking {
+    pub status: String,
+    /// To read out when the order arrives; `None` once it has.
+    pub code: Option<String>,
+    pub delivery: Option<String>,
+    pub rider: Option<String>,
+    pub position: Option<LastSeen>,
+    pub route: Vec<Point>,
+    pub shop: Option<Point>,
+    pub drop_off: Option<DropOff>,
+    pub zone: Vec<Point>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -91,6 +123,7 @@ pub struct Order {
     pub delivery_paise: i64,
     pub total_paise: i64,
     pub payment_url: Option<String>,
+    pub drop_off: Option<DropOff>,
     pub created_at: String,
     pub lines: Vec<OrderLine>,
 }

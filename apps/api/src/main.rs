@@ -1,11 +1,11 @@
 use adapters::{
-    bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger, mongo::ProductRepo,
-    razorpay::Razorpay, search::SearchIndex,
+    bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger, mongo::ProductRepo, pg::users,
+    positions::Positions, razorpay::Razorpay, search::SearchIndex, tracks::Tracks,
 };
 use api::{
     AppState, Catalog, Money,
     config::{CatalogConfig, Config, MoneyConfig},
-    router, sweep_expired,
+    dispatch_once, router, sweep_payments,
 };
 use auth::{LoginLimiter, SessionStore};
 use tracing_subscriber::EnvFilter;
@@ -36,6 +36,10 @@ async fn main() {
         .run(&pool)
         .await
         .unwrap_or_else(|e| fail("database migration failed", e));
+
+    if let Some(cmd) = std::env::args().nth(1) {
+        return admin_command(&pool, &cmd).await;
+    }
 
     let redis = redis::Client::open(config.redis_url.as_str())
         .unwrap_or_else(|e| fail("invalid REDIS_URL", e))
@@ -81,16 +85,19 @@ async fn main() {
             None
         }
     };
-    // Unpaid orders give their stock back after 30 minutes.
-    let sweep_pool = pool.clone();
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
-        loop {
-            tick.tick().await;
-            sweep_expired(&sweep_pool).await;
+    let tracks = match &config.questdb_url {
+        Some(url) => match Tracks::connect(url).await {
+            Ok(t) => Some(t),
+            Err(e) => {
+                tracing::warn!(error = %e, "QuestDB unreachable; GPS routes will answer 503");
+                None
+            }
+        },
+        None => {
+            tracing::info!("QUESTDB_URL not set; GPS history is off");
+            None
         }
-    });
-
+    };
     let web_dist = config
         .web_dist
         .clone()
@@ -103,13 +110,39 @@ async fn main() {
         pool,
         sessions: SessionStore::new(redis.clone(), SESSION_TTL_SECS),
         limiter: LoginLimiter::new(redis.clone(), LOGIN_MAX_FAILURES, LOGIN_WINDOW_SECS),
-        cart: Cart::new(redis),
+        cart: Cart::new(redis.clone()),
+        positions: Positions::new(redis, "riders"),
+        tracks,
         nats,
         cookie_secure: config.cookie_secure,
         catalog,
         money,
         web_dist,
     };
+
+    // Finds missed payments, expires unpaid orders and sends refunds.
+    let sweep_state = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            sweep_payments(&sweep_state).await;
+        }
+    });
+
+    // Offers paid orders to the nearest free riders.
+    let dispatch_state = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if let Err(e) = dispatch_once(&dispatch_state).await {
+                tracing::warn!(error = %e, "dispatch pass failed");
+            }
+        }
+    });
 
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
         .await
@@ -118,6 +151,24 @@ async fn main() {
     axum::serve(listener, router(state))
         .await
         .unwrap_or_else(|e| fail("server stopped", e));
+}
+
+/// `api make-admin <email>`: lets an existing user manage delivery zones.
+async fn admin_command(pool: &sqlx::PgPool, cmd: &str) {
+    let email = std::env::args()
+        .nth(2)
+        .and_then(|e| domain::Email::parse(&e).ok());
+    match (cmd, email) {
+        ("make-admin", Some(email)) => match users::make_admin(pool, &email).await {
+            Ok(true) => println!("{} is now a Mandi admin.", email.as_str()),
+            Ok(false) => fail("no Mandi account uses", email.as_str()),
+            Err(e) => fail("could not update the user", e),
+        },
+        _ => {
+            eprintln!("usage: api [make-admin <email>]");
+            std::process::exit(2);
+        }
+    }
 }
 
 fn fail(what: &str, err: impl std::fmt::Display) -> ! {

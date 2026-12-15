@@ -15,7 +15,7 @@ async fn check(fut: impl Future<Output = bool>) -> &'static str {
     }
 }
 
-/// Each engine is "ok" or "down"; catalog and money engines are "off" when
+/// Each engine is "ok" or "down"; catalog, money and delivery engines are "off" when
 /// their profile isn't configured, which does not make the API unhealthy.
 pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
     let postgres =
@@ -40,6 +40,10 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
         Some(m) => check(async { m.ledger.ping().await.is_ok() }).await,
         None => "off",
     };
+    let questdb = match &state.tracks {
+        Some(t) => check(async { t.ping().await.is_ok() }).await,
+        None => "off",
+    };
     let parts = [
         postgres,
         redis,
@@ -48,6 +52,7 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
         meilisearch,
         garage,
         tigerbeetle,
+        questdb,
     ];
     let status = if parts.contains(&"down") {
         StatusCode::SERVICE_UNAVAILABLE
@@ -59,7 +64,7 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
         Json(json!({
             "postgres": postgres, "redis": redis, "nats": nats,
             "mongo": mongo, "meilisearch": meilisearch, "garage": garage,
-            "tigerbeetle": tigerbeetle,
+            "tigerbeetle": tigerbeetle, "questdb": questdb,
         })),
     )
 }

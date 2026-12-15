@@ -25,7 +25,7 @@ use tower_http::{
 
 pub use error::ApiError;
 pub use extract::{ApiJson, CurrentUser, require};
-pub use routes::payments::sweep_expired;
+pub use routes::{payments::sweep_payments, riders::dispatch_once};
 pub use state::{AppState, Catalog, Money};
 
 /// Upload requests may carry one photo (≤ 5 MiB) plus multipart framing.
@@ -73,10 +73,27 @@ pub fn router(state: AppState) -> Router {
             post(routes::orders::cancel_for_shop),
         )
         .route("/shops/{id}/ledger", get(routes::orders::ledger))
+        .route(
+            "/shops/{id}/location",
+            put(routes::zones::set_shop_location),
+        )
+        .route("/zones", get(routes::zones::list))
+        .route("/admin/zones", post(routes::zones::create))
+        .route(
+            "/riders/me",
+            get(routes::riders::me).post(routes::riders::register),
+        )
+        .route("/riders/me/duty", put(routes::riders::set_duty))
+        .route("/riders/me/pings", post(routes::riders::pings))
+        .route("/deliveries/{oid}/accept", post(routes::riders::accept))
+        .route("/deliveries/{oid}/decline", post(routes::riders::decline))
+        .route("/deliveries/{oid}/pickup", post(routes::riders::pickup))
+        .route("/deliveries/{oid}/deliver", post(routes::riders::deliver))
         .route("/cart/{id}", get(routes::cart::get).put(routes::cart::put))
         .route("/cart/{id}/checkout", post(routes::cart::checkout))
         .route("/orders", get(routes::orders::mine))
         .route("/orders/{oid}", get(routes::orders::get))
+        .route("/orders/{oid}/tracking", get(routes::orders::tracking))
         .route("/orders/{oid}/cancel", post(routes::orders::cancel_mine))
         .route(
             "/payments/razorpay/callback",

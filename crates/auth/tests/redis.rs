@@ -62,12 +62,11 @@ async fn limiter_blocks_after_five() {
     let limiter = LoginLimiter::new(conn().await, 5, 900);
     let email = unique_email();
     for _ in 0..5 {
-        assert!(!limiter.is_blocked(&email).await.unwrap());
-        limiter.record_failure(&email).await.unwrap();
+        assert!(limiter.attempt(&email).await.unwrap());
     }
-    assert!(limiter.is_blocked(&email).await.unwrap());
+    assert!(!limiter.attempt(&email).await.unwrap());
     limiter.clear(&email).await.unwrap();
-    assert!(!limiter.is_blocked(&email).await.unwrap());
+    assert!(limiter.attempt(&email).await.unwrap());
 }
 
 #[tokio::test]
@@ -75,7 +74,7 @@ async fn limiter_window_is_set() {
     let mut c = conn().await;
     let limiter = LoginLimiter::new(c.clone(), 5, 900);
     let email = unique_email();
-    limiter.record_failure(&email).await.unwrap();
+    limiter.attempt(&email).await.unwrap();
     let ttl: i64 = redis::cmd("TTL")
         .arg(format!("login_fail:{email}"))
         .query_async(&mut c)

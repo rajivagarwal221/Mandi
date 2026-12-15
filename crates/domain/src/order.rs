@@ -17,7 +17,8 @@ impl OrderId {
     }
 }
 
-/// Flat delivery fee in paise (₹30). Goes to the rider pool until Phase 3.
+/// Flat delivery fee in paise (₹30). Held in the rider pool,
+/// then paid to the rider who delivers.
 pub const DELIVERY_FEE_PAISE: i64 = 3_000;
 /// Platform commission, in percent of the item subtotal, rounded down.
 pub const COMMISSION_PERCENT: i64 = 10;
@@ -65,6 +66,8 @@ impl Quantity {
 pub enum OrderStatus {
     AwaitingPayment,
     Paid,
+    /// A rider has picked it up.
+    OutForDelivery,
     Delivered,
     Cancelled,
     Expired,
@@ -75,6 +78,7 @@ impl OrderStatus {
         match self {
             OrderStatus::AwaitingPayment => "awaiting_payment",
             OrderStatus::Paid => "paid",
+            OrderStatus::OutForDelivery => "out_for_delivery",
             OrderStatus::Delivered => "delivered",
             OrderStatus::Cancelled => "cancelled",
             OrderStatus::Expired => "expired",
@@ -85,6 +89,7 @@ impl OrderStatus {
         [
             OrderStatus::AwaitingPayment,
             OrderStatus::Paid,
+            OrderStatus::OutForDelivery,
             OrderStatus::Delivered,
             OrderStatus::Cancelled,
             OrderStatus::Expired,
@@ -93,7 +98,7 @@ impl OrderStatus {
         .find(|st| st.as_str() == s)
     }
 
-    /// Customers may cancel until delivery; shop staff only once it's paid
+    /// Customers may cancel until a rider picks it up; shop staff only once it's paid
     /// (an unpaid order simply expires).
     pub fn can_cancel(self, by_staff: bool) -> bool {
         match self {
@@ -141,7 +146,7 @@ mod tests {
         assert!(Paid.can_cancel(false));
         assert!(!AwaitingPayment.can_cancel(true));
         assert!(Paid.can_cancel(true));
-        for s in [Delivered, Cancelled, Expired] {
+        for s in [OutForDelivery, Delivered, Cancelled, Expired] {
             assert!(!s.can_cancel(false) && !s.can_cancel(true), "{s:?}");
         }
     }
@@ -149,7 +154,14 @@ mod tests {
     #[test]
     fn status_round_trips_as_text() {
         use OrderStatus::*;
-        for s in [AwaitingPayment, Paid, Delivered, Cancelled, Expired] {
+        for s in [
+            AwaitingPayment,
+            Paid,
+            OutForDelivery,
+            Delivered,
+            Cancelled,
+            Expired,
+        ] {
             assert_eq!(OrderStatus::parse(s.as_str()), Some(s));
         }
         assert_eq!(OrderStatus::parse("lost"), None);

@@ -49,6 +49,26 @@ struct Refund {
     id: String,
 }
 
+#[derive(Deserialize)]
+struct LinkState {
+    #[serde(default)]
+    payments: Option<Vec<Captured>>,
+}
+
+/// A payment Razorpay says it has received for a link.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Captured {
+    pub payment_id: String,
+    pub amount: i64,
+    status: String,
+}
+
+#[derive(Deserialize)]
+struct PaymentState {
+    #[serde(default)]
+    amount_refunded: Option<i64>,
+}
+
 #[derive(Clone)]
 pub struct Razorpay {
     http: reqwest::Client,
@@ -76,11 +96,22 @@ impl Razorpay {
         path: &str,
         body: serde_json::Value,
     ) -> anyhow::Result<T> {
-        let res = self
-            .http
-            .post(format!("{}{path}", self.base))
+        let req = self.http.post(format!("{}{path}", self.base)).json(&body);
+        self.send(path, req).await
+    }
+
+    async fn get<T: for<'de> Deserialize<'de>>(&self, path: &str) -> anyhow::Result<T> {
+        self.send(path, self.http.get(format!("{}{path}", self.base)))
+            .await
+    }
+
+    async fn send<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        req: reqwest::RequestBuilder,
+    ) -> anyhow::Result<T> {
+        let res = req
             .basic_auth(&self.key_id, Some(&self.key_secret))
-            .json(&body)
             .send()
             .await
             .with_context(|| format!("razorpay {path}"))?;
@@ -118,6 +149,20 @@ impl Razorpay {
             }),
         )
         .await
+    }
+
+    /// The payments Razorpay has actually captured for a link.
+    pub async fn captured(&self, link_id: &str) -> anyhow::Result<Vec<Captured>> {
+        let link: LinkState = self.get(&format!("/v1/payment_links/{link_id}")).await?;
+        let mut paid = link.payments.unwrap_or_default();
+        paid.retain(|p| p.status == "captured");
+        Ok(paid)
+    }
+
+    /// How much of a payment has already gone back, in paise.
+    pub async fn refunded(&self, payment_id: &str) -> anyhow::Result<i64> {
+        let p: PaymentState = self.get(&format!("/v1/payments/{payment_id}")).await?;
+        Ok(p.amount_refunded.unwrap_or(0))
     }
 
     /// Refunds `amount` paise of a captured payment; returns the refund id.

@@ -1,13 +1,23 @@
 //! Orders: the customer's view, the shop's view, delivery and cancellation
 //! (design §7.2 steps 6–7).
 
-use adapters::pg::orders::{self, Order};
+use adapters::{
+    pg::{
+        deliveries,
+        orders::{self, Order},
+        shops, zones,
+    },
+    positions::LastSeen,
+};
 use axum::{Json, extract::State};
-use domain::{OrderStatus, Permission};
+use chrono::Utc;
+use domain::{DeliveryStatus, DropOff, LatLon, OrderStatus, Permission};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     error::ApiError,
-    extract::{CurrentUser, OrderPath, ShopPath, require},
+    extract::{ApiJson, CurrentUser, OrderPath, ShopPath, require},
+    routes::payments::send_refunds,
     state::{AppState, Money},
 };
 
@@ -46,7 +56,99 @@ pub async fn get(
     Ok(Json(my_order(&state, &user, oid).await?))
 }
 
-/// `POST /orders/{oid}/cancel`: the customer cancels, until delivery.
+#[derive(Deserialize)]
+pub struct CodeBody {
+    #[serde(default)]
+    pub code: String,
+}
+
+/// Whoever hands an order over must give the code its customer read out:
+/// proof that it reached them. Five wrong tries lock it for 15 minutes.
+pub(crate) async fn check_code(
+    state: &AppState,
+    oid: domain::OrderId,
+    given: &str,
+) -> Result<(), ApiError> {
+    let Some(code) = orders::delivery_code(&state.pool, oid).await? else {
+        return Ok(()); // placed before codes existed
+    };
+    let key = format!("delivery-code:{}", oid.0);
+    if !state.limiter.attempt(&key).await? {
+        return Err(ApiError::Conflict("code_locked"));
+    }
+    if given.trim() != code {
+        return Err(ApiError::Unprocessable("wrong_code"));
+    }
+    state.limiter.clear(&key).await?;
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct Tracking {
+    status: OrderStatus,
+    /// For the customer to read to whoever brings the order.
+    code: Option<String>,
+    /// `None` if the order isn't waiting for, or with, a rider.
+    delivery: Option<DeliveryStatus>,
+    /// The rider's name, once they have accepted.
+    rider: Option<String>,
+    /// Where the rider is, only while they are on this order.
+    position: Option<LastSeen>,
+    /// Where they have been since accepting, oldest first.
+    route: Vec<LatLon>,
+    shop: Option<LatLon>,
+    drop_off: Option<DropOff>,
+    /// Corners of the delivery zone, for drawing the map.
+    zone: Vec<LatLon>,
+}
+
+/// `GET /orders/{oid}/tracking`: what the customer's map shows. The page asks
+/// again every few seconds.
+pub async fn tracking(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    OrderPath(oid): OrderPath,
+) -> Result<Json<Tracking>, ApiError> {
+    let order = my_order(&state, &user, oid).await?;
+    let delivery = deliveries::get(&state.pool, oid).await?;
+    let mut out = Tracking {
+        status: order.status,
+        code: match order.status {
+            OrderStatus::Paid | OrderStatus::OutForDelivery => {
+                orders::delivery_code(&state.pool, oid).await?
+            }
+            _ => None,
+        },
+        delivery: delivery.as_ref().map(|d| d.status),
+        rider: None,
+        position: None,
+        route: Vec::new(),
+        shop: shops::location(&state.pool, order.shop_id).await?,
+        drop_off: order.drop_off,
+        zone: zones::ring_for_order(&state.pool, oid).await?,
+    };
+    if let Some(d) = delivery
+        && (d.status.shares_position() || d.status == DeliveryStatus::Delivered)
+        && let (Some(rider), Some(from)) = (d.rider_id, d.accepted_at)
+    {
+        out.rider = d.rider_name;
+        if d.status.shares_position() {
+            out.position = state.positions.get(rider).await?;
+        }
+        if let Some(tracks) = &state.tracks {
+            let to = d.delivered_at.unwrap_or_else(Utc::now);
+            // The map is still useful without the trail behind the rider.
+            out.route = tracks.route(rider, from, to).await.unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "could not read route");
+                Vec::new()
+            });
+        }
+    }
+    Ok(Json(out))
+}
+
+/// `POST /orders/{oid}/cancel`: the customer cancels, until a rider
+/// has collected it.
 pub async fn cancel_mine(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -57,8 +159,8 @@ pub async fn cancel_mine(
 }
 
 /// Cancels an order. Unpaid: just release the stock. Paid: void the held
-/// money first (so a delivered order can never be cancelled), then cancel
-/// and restock, then refund the payment.
+/// money while the order is locked (so a pickup or delivery can't slip in
+/// between), cancel and restock, then refund the payment.
 async fn cancel(state: &AppState, order: Order, by_staff: bool) -> Result<Order, ApiError> {
     if !order.status.can_cancel(by_staff) {
         return Err(ApiError::Conflict("cannot_cancel"));
@@ -76,25 +178,22 @@ async fn cancel(state: &AppState, order: Order, by_staff: bool) -> Result<Order,
         .ok_or_else(conflict),
         _ => {
             let money = money(state)?;
-            money.ledger.void(order.id).await.map_err(|e| {
-                tracing::warn!(error = %e, order = %order.id.0, "void refused");
-                conflict()
-            })?;
-            let cancelled = orders::transition(
+            let pending = orders::start_transition(
                 &state.pool,
                 order.id,
                 &[OrderStatus::Paid],
                 OrderStatus::Cancelled,
-                None,
             )
             .await?
             .ok_or_else(conflict)?;
-            if let Some(pid) = &cancelled.payment_id
-                && let Err(e) = money.razorpay.refund(pid, cancelled.total_paise).await
-            {
-                tracing::error!(error = %e, order = %order.id.0, "refund failed");
-                return Err(ApiError::ServiceUnavailable("refund_failed"));
-            }
+            money.ledger.void(order.id).await.map_err(|e| {
+                tracing::warn!(error = %e, order = %order.id.0, "void refused");
+                conflict()
+            })?;
+            let cancelled = pending.commit().await?;
+            // The refund was noted with the cancellation. If Razorpay is down,
+            // the sweep keeps trying.
+            send_refunds(state, money).await;
             Ok(cancelled)
         }
     }
@@ -121,30 +220,33 @@ pub async fn for_shop(
     Ok(Json(orders::list_for_shop(&state.pool, shop).await?))
 }
 
-/// `POST /shops/{id}/orders/{oid}/deliver`: the held money settles. Until
-/// riders arrive in Phase 3, shop staff mark delivery.
+/// `POST /shops/{id}/orders/{oid}/deliver`: the shop delivered the order
+/// itself, which it may do until a rider accepts it. The held money settles.
 pub async fn deliver(
     State(state): State<AppState>,
     user: CurrentUser,
     ShopPath(shop): ShopPath,
     OrderPath(oid): OrderPath,
+    ApiJson(body): ApiJson<CodeBody>,
 ) -> Result<Json<Order>, ApiError> {
     require(&state, shop, user.id, Permission::ManageOrders).await?;
     let order = shop_order(&state, shop, oid).await?;
-    if order.status != OrderStatus::Paid {
-        return Err(ApiError::Conflict("not_paid"));
+    match order.status {
+        OrderStatus::Paid => {}
+        OrderStatus::OutForDelivery => return Err(ApiError::Conflict("rider_assigned")),
+        _ => return Err(ApiError::Conflict("not_paid")),
     }
-    money(&state)?.ledger.post(order.id).await?;
-    let delivered = orders::transition(
-        &state.pool,
-        oid,
-        &[OrderStatus::Paid],
-        OrderStatus::Delivered,
-        None,
-    )
-    .await?
-    .ok_or(ApiError::Conflict("not_paid"))?;
-    Ok(Json(delivered))
+    let delivery = deliveries::get(&state.pool, oid).await?;
+    if delivery.is_some_and(|d| d.status == DeliveryStatus::Assigned) {
+        return Err(ApiError::Conflict("rider_assigned"));
+    }
+    check_code(&state, oid, &body.code).await?;
+    let ledger = &money(&state)?.ledger;
+    let pending = deliveries::start_self_deliver(&state.pool, oid)
+        .await?
+        .ok_or(ApiError::Conflict("not_paid"))?;
+    ledger.post(oid).await?;
+    Ok(Json(pending.commit().await?))
 }
 
 /// `POST /shops/{id}/orders/{oid}/cancel`: staff cancel a paid order.
