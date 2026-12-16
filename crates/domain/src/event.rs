@@ -11,6 +11,14 @@ pub const ORDER_APPROVED: &str = "order.approved";
 pub const CUSTOMER_LINKED: &str = "account.linked";
 pub const USER_FLAGGED: &str = "account.flagged";
 pub const USER_UNFLAGGED: &str = "account.unflagged";
+/// Two people became friends, or stopped being friends.
+pub const SOCIAL_BEFRIENDED: &str = "social.befriended";
+pub const SOCIAL_UNFRIENDED: &str = "social.unfriended";
+/// Someone started or stopped letting friends see where they order.
+pub const SOCIAL_SHARING: &str = "social.sharing";
+/// Someone who was sharing at that moment had an order delivered. Nothing is
+/// written for anyone else.
+pub const SOCIAL_ORDERED: &str = "social.ordered";
 pub const ORDER_PAID: &str = "order.paid";
 pub const ORDER_OUT_FOR_DELIVERY: &str = "order.out_for_delivery";
 pub const DELIVERY_ASSIGNED: &str = "delivery.assigned";

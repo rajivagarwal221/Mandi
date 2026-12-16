@@ -5,7 +5,9 @@ edition.workspace = true
 
 [dependencies]
 chrono = { version = "0.4", features = ["serde"] }
+hex = "0.4"
 serde = { version = "1.0.230", features = ["derive"] }
+sha2 = "0.11"
 thiserror = "2.0.21"
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
 

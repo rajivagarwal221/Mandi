@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-telegram"
+description = "Enables the open_telegram command without any pre-configured scope."
+commands.allow = ["open_telegram"]
+
+[[permission]]
+identifier = "deny-open-telegram"
+description = "Denies the open_telegram command without any pre-configured scope."
+commands.deny = ["open_telegram"]

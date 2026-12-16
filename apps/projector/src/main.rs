@@ -2,12 +2,14 @@
 //! `projector analytics` — keep the sales reports up to date.
 //! `projector vector` — keep search by meaning up to date.
 //! `projector graph` — keep the fraud graph up to date.
+//! `projector social` — keep friends' picks up to date.
 //! `projector rebuild <name>` — empty that one, replay every event, keep running.
 
 use std::sync::Arc;
 
 use adapters::{
-    analytics::Analytics, bus::EventBus, graph::Graph, search::SearchIndex, vectors::Vectors,
+    analytics::Analytics, bus::EventBus, graph::Graph, search::SearchIndex, social::Social,
+    vectors::Vectors,
 };
 use embed::Embedder;
 use projector::vector::Meaning;
@@ -16,7 +18,9 @@ use tracing_subscriber::EnvFilter;
 
 const PREFIX: &str = "mandi";
 const INDEX: &str = "products";
-const NAMES: [&str; 4] = ["search", "analytics", "vector", "graph"];
+/// Friends live apart from the fraud graph, so either can be rebuilt alone.
+const SOCIAL: &str = "mandi-social";
+const NAMES: [&str; 5] = ["search", "analytics", "vector", "graph", "social"];
 
 fn var(name: &str) -> anyhow::Result<String> {
     std::env::var(name).map_err(|_| {
@@ -82,6 +86,16 @@ async fn main() -> anyhow::Result<()> {
         }
         tracing::info!("graph projector running (Ctrl+C to stop)");
         return projector::graph::run(&bus, &graph, name, shutdown).await;
+    }
+    if name == "social" {
+        let (user, password) = (var("NEO4J_USER")?, var("NEO4J_PASSWORD")?);
+        let social = Social::connect(&var("NEO4J_URL")?, &user, &password, SOCIAL).await?;
+        if rebuild {
+            projector::social::rebuild(&bus, &social, name).await?;
+            tracing::info!("friends graph cleared; replaying every social event");
+        }
+        tracing::info!("social projector running (Ctrl+C to stop)");
+        return projector::social::run(&bus, &social, name, shutdown).await;
     }
     let analytics = Analytics::connect(
         &var("CLICKHOUSE_URL")?,

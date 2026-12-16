@@ -24,6 +24,9 @@ async fn serves_web_index_when_dist_present(pool: PgPool) {
         .unwrap();
     let app = router(AppState {
         pool,
+        phones: adapters::phones::PhoneCodes::new(conn.clone(), "test:unused"),
+        telegram: None,
+        social: None,
         sessions: SessionStore::new(conn.clone(), 604_800),
         limiter: LoginLimiter::new(conn.clone(), 5, 900),
         cart: adapters::cart::Cart::new(conn.clone()),

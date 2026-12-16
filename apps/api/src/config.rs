@@ -22,6 +22,9 @@ pub struct Config {
     pub meaning: Option<(String, PathBuf)>,
     /// Present when `NEO4J_URL` is set.
     pub fraud: Option<FraudConfig>,
+    /// The Telegram bot that verifies phone numbers: its API's address and
+    /// its token.
+    pub telegram: Option<(String, String)>,
     /// Folder holding the built web app; served only if it exists.
     pub web_dist: Option<PathBuf>,
 }
@@ -137,6 +140,13 @@ impl Config {
             clickhouse,
             meaning: opt("QDRANT_URL").zip(opt("MODEL_DIR").map(PathBuf::from)),
             fraud,
+            telegram: opt("TELEGRAM_BOT_TOKEN").map(|token| {
+                let base = opt("TELEGRAM_API_BASE");
+                (
+                    base.unwrap_or_else(|| "https://api.telegram.org".to_owned()),
+                    token,
+                )
+            }),
             risingwave: opt("RISINGWAVE_URL").zip(opt("RISINGWAVE_NATS")),
             web_dist: std::env::var("WEB_DIST").ok().map(PathBuf::from),
         })

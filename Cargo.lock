@@ -31,6 +31,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tigerbeetle",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -1442,8 +1443,10 @@ name = "domain"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "hex",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "uuid",
 ]
@@ -6548,6 +6551,8 @@ dependencies = [
  "serde",
  "serde_json",
  "ui",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

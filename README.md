@@ -2,7 +2,7 @@
 
 A commerce and delivery platform for Mumbai's neighbourhood shops, written in Rust, built to show when each of 14 database types is the right tool and to measure each against plain PostgreSQL. Design: [docs/superpowers/specs/2026-12-14-mandi-polyglot-design.md](docs/superpowers/specs/2026-12-14-mandi-polyglot-design.md).
 
-**Status: Phase 5a (intelligence).** Phase 0: sign-up, shops and staff roles on PostgreSQL, Redis and NATS. Phase 1: catalog in MongoDB, photos in Garage, search in Meilisearch. Phase 2: carts, orders, Razorpay test payments and a TigerBeetle ledger. Phase 3: delivery zones, rider dispatch, live tracking on QuestDB and Redis, and a rider Android app. Phase 4: late orders live on RisingWave and sales reports on ClickHouse. Phase 5a: search by meaning on Qdrant, and fraud checks on Neo4j.
+**Status: Phase 5b (social).** Phase 0: sign-up, shops and staff roles on PostgreSQL, Redis and NATS. Phase 1: catalog in MongoDB, photos in Garage, search in Meilisearch. Phase 2: carts, orders, Razorpay test payments and a TigerBeetle ledger. Phase 3: delivery zones, rider dispatch, live tracking on QuestDB and Redis, and a rider Android app. Phase 4: late orders live on RisingWave and sales reports on ClickHouse. Phase 5a: search by meaning on Qdrant, and fraud checks on Neo4j. Phase 5b: friends and what they order, and a customer Android app.
 
 ## Prerequisites
 
@@ -62,10 +62,11 @@ cargo test --workspace
 | `crates/ui` | Screen pieces shared by the web and rider apps (map, prices). |
 | `apps/api` | The axum HTTP API; also serves the web app. |
 | `apps/web` | The Leptos web app (WebAssembly). |
-| `apps/projector` | Keeps search, reports, meanings and the fraud graph in step with events from NATS. |
+| `apps/projector` | Keeps search, reports, meanings, the fraud graph and friends' picks in step with events from NATS. |
 | `apps/relay` | Publishes order events from the Postgres outbox to NATS. |
 | `apps/simulator` | Adds delivery zones, pretend riders and made-up sales for demos. |
 | `apps/rider` | The rider Android app (Tauri). Built separately; see its README. |
+| `apps/customer` | The customer Android app (Tauri): Mandi's web pages plus contacts and sharing. Built separately; see its README. |
 | `deploy/` | Docker Compose profiles and the Postgres image. |
 
 ## Phase 1: catalog
@@ -99,3 +100,16 @@ Start the `insight` profile as well, and run the `relay` and `projector analytic
 **Fraud checks.** Accounts are linked when they share a delivery address, a browser or a UPI id. If someone within three links of a flagged account spends ₹2,000 or more in a day, the order is held before payment until a Mandi admin approves it at `/admin`. Neo4j only ever sees keyed hashes, never an address or a device id.
 
 Get the model once with `bash deploy/models/get.sh` (480 MB, free), fill in the Phase 5a lines of `.env`, start the `intelligence` profile, and run `projector vector`, `projector graph` and `relay` alongside the API. See [docs/demo/phase-5a.md](docs/demo/phase-5a.md). Without the profile, search goes by words and orders aren't checked.
+
+## Phase 5b: friends
+
+People add friends by email, or from their phone's contacts in the Android app. Friends who choose to share show up on the home page as "Priya and 2 other friends ordered here lately". A shop can be shared to WhatsApp, or through Android's share sheet.
+
+What keeps it private:
+
+- Contacts' names and numbers never leave the phone. Mandi gets a hash of each number, compares it with people who agreed to be found, and neither stores nor logs it.
+- Sharing orders and being found by number are both off until you say yes, and every answer is recorded.
+- Friends see the shop and when, never the items, the amount or the address. Switching sharing off hides everything at once.
+- People who aren't friends are never named, and only counted when at least three ordered.
+
+Run `projector social` alongside the API and `relay`, with the `intelligence` profile for Neo4j. Verifying phone numbers needs a free Telegram bot. See [docs/demo/phase-5b.md](docs/demo/phase-5b.md).

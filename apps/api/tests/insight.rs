@@ -89,6 +89,9 @@ async fn state(pool: PgPool, analytics: Option<Analytics>, live: Option<Live>) -
         .unwrap();
     AppState {
         pool,
+        phones: adapters::phones::PhoneCodes::new(conn.clone(), "test:unused"),
+        telegram: None,
+        social: None,
         sessions: SessionStore::new(conn.clone(), 604_800),
         limiter: LoginLimiter::new(conn.clone(), 5, 900),
         cart: Cart::new(conn.clone()),

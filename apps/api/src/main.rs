@@ -1,7 +1,8 @@
 use adapters::{
     analytics::Analytics, bus::EventBus, cart::Cart, graph::Graph, images::ImageStore,
-    ledger::Ledger, live::Live, mongo::ProductRepo, pg::users, positions::Positions,
-    razorpay::Razorpay, search::SearchIndex, tracks::Tracks, vectors::Vectors,
+    ledger::Ledger, live::Live, mongo::ProductRepo, pg::users, phones::PhoneCodes,
+    positions::Positions, razorpay::Razorpay, search::SearchIndex, social::Social,
+    telegram::Telegram, tracks::Tracks, vectors::Vectors,
 };
 use api::{
     AppState, Catalog, Fraud, Meaning, Money,
@@ -134,6 +135,32 @@ async fn main() {
             .ok(),
         None => None,
     };
+    let social = match &config.fraud {
+        Some(cfg) => connect_social(cfg)
+            .await
+            .inspect_err(|e| tracing::warn!(error = %e, "friends' picks are off"))
+            .ok(),
+        None => None,
+    };
+    let phones = PhoneCodes::new(redis.clone(), "phones");
+    let telegram = match &config.telegram {
+        Some((base, token)) => match Telegram::connect(base, token).await {
+            Ok(bot) => {
+                let name = bot.username.clone();
+                tracing::info!(bot = name, "verifying phone numbers on Telegram");
+                tokio::spawn(run_bot(bot, phones.clone()));
+                Some(name)
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Telegram unreachable; phone numbers can't be verified");
+                None
+            }
+        },
+        None => {
+            tracing::info!("TELEGRAM_BOT_TOKEN not set; phone numbers can't be verified");
+            None
+        }
+    };
     let web_dist = config
         .web_dist
         .clone()
@@ -157,6 +184,9 @@ async fn main() {
         live,
         meaning,
         fraud,
+        phones,
+        telegram,
+        social,
         web_dist,
     };
 
@@ -238,6 +268,25 @@ async fn connect_fraud(cfg: &FraudConfig) -> anyhow::Result<Fraud> {
         graph,
         key: key.to_owned(),
     })
+}
+
+async fn connect_social(cfg: &FraudConfig) -> anyhow::Result<Social> {
+    let social = Social::connect(&cfg.url, &cfg.user, &cfg.password, "mandi-social");
+    tokio::time::timeout(std::time::Duration::from_secs(10), social).await?
+}
+
+/// Answers the bot's messages for as long as the API runs.
+async fn run_bot(bot: Telegram, codes: PhoneCodes) {
+    let mut offset = 0;
+    loop {
+        match bot.poll(&codes, offset).await {
+            Ok(next) => offset = next,
+            Err(e) => {
+                tracing::warn!(error = %e, "Telegram poll failed");
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        }
+    }
 }
 
 /// Connects RisingWave and creates its views if needed. Gives up after a

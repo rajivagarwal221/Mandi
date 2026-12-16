@@ -10,5 +10,6 @@ pub mod products;
 pub mod riders;
 pub mod search;
 pub mod shops;
+pub mod social;
 pub mod store;
 pub mod zones;

@@ -1,0 +1,14 @@
+# The customer's Android app. Its own workspace, so building or testing the
+# rest of Mandi never needs the Android tools.
+[workspace]
+resolver = "3"
+members = ["src-tauri"]
+
+[workspace.package]
+edition = "2024"
+
+# Small enough to install over USB quickly.
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

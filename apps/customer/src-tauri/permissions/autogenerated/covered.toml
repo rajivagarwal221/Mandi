@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-covered"
+description = "Enables the covered command without any pre-configured scope."
+commands.allow = ["covered"]
+
+[[permission]]
+identifier = "deny-covered"
+description = "Denies the covered command without any pre-configured scope."
+commands.deny = ["covered"]

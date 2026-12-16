@@ -2,8 +2,8 @@ use std::{path::PathBuf, sync::Arc};
 
 use adapters::{
     analytics::Analytics, bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger,
-    live::Live, mongo::ProductRepo, positions::Positions, razorpay::Razorpay, search::SearchIndex,
-    tracks::Tracks, vectors::Vectors,
+    live::Live, mongo::ProductRepo, phones::PhoneCodes, positions::Positions, razorpay::Razorpay,
+    search::SearchIndex, social::Social, tracks::Tracks, vectors::Vectors,
 };
 use auth::{LoginLimiter, SessionStore};
 use embed::Embedder;
@@ -41,6 +41,13 @@ pub struct AppState {
     pub meaning: Option<Meaning>,
     /// The fraud graph in Neo4j. `None` means big orders aren't checked.
     pub fraud: Option<Fraud>,
+    /// Codes that prove phone numbers, and daily limits, in Redis.
+    pub phones: PhoneCodes,
+    /// The Telegram bot that hands out those codes. `None` when it isn't set
+    /// up; numbers can't be verified then.
+    pub telegram: Option<String>,
+    /// Friends and their orders in Neo4j. `None` means no picks.
+    pub social: Option<Social>,
     /// The built web app (`trunk build`), served for non-API paths.
     pub web_dist: Option<PathBuf>,
 }

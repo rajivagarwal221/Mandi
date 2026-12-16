@@ -4,7 +4,7 @@ use leptos::{prelude::*, task::spawn_local};
 use leptos_router::hooks::use_params_map;
 use serde_json::json;
 
-use super::{ErrorLine, Notice, Photo};
+use super::{ErrorLine, Notice, Photo, friends::ShareShop};
 use crate::{
     api,
     map::{Map, Pin, Point, Scene, locate},
@@ -50,6 +50,7 @@ pub fn StorePage() -> impl IntoView {
                 Some(Err(e)) => view! { <ErrorLine message=e.message/> }.into_any(),
                 Some(Ok(s)) => view! {
                     <h1>{s.shop.name.clone()}</h1>
+                    <ShareShop id=s.shop.id.clone() name=s.shop.name.clone()/>
                     {move || error.get().map(|m| view! {
                         <p class="error" role="alert">{m} " " <a href="/login">"Log in"</a></p>
                     })}

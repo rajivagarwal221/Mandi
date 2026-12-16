@@ -81,6 +81,29 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/shops/{id}/insight/late", get(routes::insight::late))
         .route("/shops/{id}/insight/sales", get(routes::insight::sales))
+        .route("/friends", get(routes::social::page))
+        .route("/friends/match", post(routes::social::find_contacts))
+        .route("/friends/requests", post(routes::social::ask))
+        .route(
+            "/friends/requests/{uid}/accept",
+            post(routes::social::accept),
+        )
+        .route(
+            "/friends/requests/{uid}/decline",
+            post(routes::social::decline),
+        )
+        .route(
+            "/friends/{uid}",
+            axum::routing::delete(routes::social::unfriend),
+        )
+        .route("/picks", get(routes::social::picks))
+        .route("/me/name", put(routes::social::set_name))
+        .route("/me/sharing", put(routes::social::set_sharing))
+        .route("/me/discoverable", put(routes::social::set_discoverable))
+        .route(
+            "/me/phone",
+            post(routes::social::verify_phone).delete(routes::social::remove_phone),
+        )
         .route("/admin/holds", get(routes::holds::list))
         .route("/admin/holds/{oid}/approve", post(routes::holds::approve))
         .route("/admin/holds/{oid}/reject", post(routes::holds::reject))

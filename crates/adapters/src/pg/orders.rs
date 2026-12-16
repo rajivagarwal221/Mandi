@@ -5,10 +5,11 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use domain::{
     DropOff, Event, ORDER_APPROVED, ORDER_CANCELLED, ORDER_DELIVERED, ORDER_EXPIRED,
-    ORDER_OUT_FOR_DELIVERY, ORDER_PAID, ORDER_PLACED, OrderId, OrderStatus, ProductId, ShopId,
-    UserId, ZoneId,
+    ORDER_OUT_FOR_DELIVERY, ORDER_PAID, ORDER_PLACED, OrderId, OrderStatus, ProductId,
+    SOCIAL_ORDERED, ShopId, UserId, ZoneId,
 };
 use serde::Serialize;
+use serde_json::json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -499,6 +500,19 @@ async fn begin(
     }
     let order = load(&mut *tx, vec![row]).await?.remove(0);
     write_outbox(&mut tx, &Event::new(event_kind(to), id.0, &order)).await?;
+    if to == OrderStatus::Delivered {
+        // Friends only ever hear about orders delivered while sharing is on.
+        let sharing: bool =
+            sqlx::query_scalar("select share_orders from users where id = $1 for share")
+                .bind(order.customer_id.0)
+                .fetch_one(&mut *tx)
+                .await?;
+        if sharing {
+            let payload = json!({ "user_id": order.customer_id, "shop_id": order.shop_id });
+            let about = order.customer_id.0;
+            write_outbox(&mut tx, &Event::new(SOCIAL_ORDERED, about, payload)).await?;
+        }
+    }
     Ok(Some(Pending { tx, order }))
 }
 

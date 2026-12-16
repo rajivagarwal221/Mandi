@@ -148,6 +148,59 @@ pub struct Flag {
     pub reason: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Friend {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Asking {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+}
+
+/// Your friends, and your own settings about them.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Friends {
+    pub name: Option<String>,
+    /// Only its last digits.
+    pub phone: Option<String>,
+    pub discoverable: bool,
+    pub share_orders: bool,
+    pub telegram: Option<String>,
+    pub friends: Vec<Friend>,
+    pub asking: Vec<Asking>,
+}
+
+/// A contact who agreed to be found.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Match {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct FriendsPick {
+    pub shop_id: String,
+    pub shop: String,
+    pub friend: String,
+    pub others: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct CirclePick {
+    pub shop_id: String,
+    pub shop: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Picks {
+    pub friends: Vec<FriendsPick>,
+    pub circle: Vec<CirclePick>,
+}
+
 /// What the customer's map shows.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Tracking {

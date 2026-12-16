@@ -186,6 +186,12 @@ Events: `friend.requested`, `friend.accepted`, `friend.removed`, `privacy.share_
 - **Instagram:** shared through the Android share sheet (Stories or Direct). Instagram's API gives apps no access to a person's followers, so Instagram is **never** used to find friends.
 - **Not in scope:** WhatsApp Business API order alerts. Meta charges per message for some message types, which breaks the free-only rule. Revisit only if that cost is accepted.
 
+**As built (2026-12-16, Phase 5b).**
+- The customer app shows Mandi's web pages in a Tauri shell instead of having screens of its own.
+- Orders by people who share travel as their own event, `social.ordered`, written only while they are sharing, instead of a flag on `order.delivered`. The others are `social.befriended`, `social.unfriended` and `social.sharing`. They go to a `social` projector, apart from the fraud graph.
+- Names and sharing are checked in Postgres before anything is shown, so a change takes effect even when the graph is behind.
+- `user.deleted` is not built: Mandi has no account deletion yet. It is needed before real users.
+
 ### 7.8 Offline
 - **POS app:** sales are written to SQLite with a client-generated UUID and synced to `/pos/sync` when online. The UUID doubles as the idempotency key, so a resend never creates a duplicate sale. The stock-count sheet is an Automerge document. Counters exchange changes through `/pos/stockcount/sync` (WebSocket), and the server keeps the merged document in Garage.
 - **Rider app:** GPS pings are buffered in SQLite and uploaded in a batch when the signal comes back.
@@ -281,8 +287,8 @@ Method: fixed seeds, the same dataset for both sides, warm-up runs discarded, at
 - **R3, licences:** Cassandra is Apache 2.0. ScyllaDB, its faster C++ rewrite, was not chosen because it moved to a source-available licence in late 2024; it stays a drop-in swap later through the same `scylla` driver. Garage (AGPL), MongoDB (SSPL), Neo4j Community (GPLv3) and Redis 8 (AGPL) are all fine for self-hosted, non-resold use.
 - **R4, laptop memory:** handled by the profiles in section 11.
 - **R5, Tauri Android build on Windows:** needs the Android SDK and NDK. Spike this before Phase 3. **Resolved 2026-12-15:** the Phase 3 rider app builds as an APK on Windows with Tauri 2.13.1, NDK 28.2 and JDK 23. GPS uses the official `tauri-plugin-geolocation`, which contains Kotlin; we write none.
-- **R6, reading contacts stays Rust (no Kotlin):** Android's contacts API lives on the Java side of Android, and Tauri mobile plugins are normally written in Kotlin. Mandi does not use Kotlin. Rust calls the Java APIs directly through the `jni` crate: `checkSelfPermission` / `requestPermissions` on the activity, then `ContentResolver.query` on `ContactsContract.CommonDataKinds.Phone`. The permission result comes back to the activity, which Rust can't override, so the app re-checks `checkSelfPermission` when it resumes instead of waiting for a callback. Spike with R5.
-- **R7, free phone verification:** contact matching needs verified phone numbers, and SMS one-time codes usually cost money. Before Phase 5b, find a free option that fits; until one exists, phones stay unverified and contact matching stays off (friend requests by email still work).
+- **R6, reading contacts stays Rust (no Kotlin):** Android's contacts API lives on the Java side of Android, and Tauri mobile plugins are normally written in Kotlin. Mandi does not use Kotlin. Rust calls the Java APIs directly through the `jni` crate: `checkSelfPermission` / `requestPermissions` on the activity, then `ContentResolver.query` on `ContactsContract.CommonDataKinds.Phone`. The permission result comes back to the activity, which Rust can't override, so the app re-checks `checkSelfPermission` when it resumes instead of waiting for a callback. Spike with R5. **Resolved 2026-12-16:** works on an Android 17 emulator. The app watches `hasWindowFocus` to know when the question has been answered.
+- **R7, free phone verification:** contact matching needs verified phone numbers, and SMS one-time codes usually cost money. Before Phase 5b, find a free option that fits; until one exists, phones stay unverified and contact matching stays off (friend requests by email still work). **Resolved 2026-12-16:** a Telegram bot. Telegram sends the number an account is registered with, which costs nothing; the bot answers with a code to type into Mandi.
 
 ## 14. Calls made in this document (Rajiv to check)
 

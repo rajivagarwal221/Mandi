@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-contacts-allowed"
+description = "Enables the contacts_allowed command without any pre-configured scope."
+commands.allow = ["contacts_allowed"]
+
+[[permission]]
+identifier = "deny-contacts-allowed"
+description = "Denies the contacts_allowed command without any pre-configured scope."
+commands.deny = ["contacts_allowed"]

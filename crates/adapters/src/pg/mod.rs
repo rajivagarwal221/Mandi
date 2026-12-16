@@ -7,6 +7,7 @@ pub mod orders;
 pub mod refunds;
 pub mod riders;
 pub mod shops;
+pub mod social;
 pub mod users;
 pub mod zones;
 

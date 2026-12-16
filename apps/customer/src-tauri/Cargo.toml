@@ -1,0 +1,19 @@
+[package]
+name = "customer"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+name = "customer_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+domain = { path = "../../../crates/domain" }
+tauri = { version = "2.13", features = [] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# The version Tauri uses: its Java handles only fit this one.
+jni = "0.21"

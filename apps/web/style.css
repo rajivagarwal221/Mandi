@@ -121,3 +121,13 @@ button.small, .button.small { padding: 6px 10px; min-height: 36px; }
 table { width: 100%; border-collapse: collapse; margin: 8px 0; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 summary { cursor: pointer; color: var(--accent); min-height: 44px; display: flex; align-items: center; }
+
+/* Phase 5b: friends. */
+.done { color: #15803d; font-weight: 600; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.check input { width: 22px; height: 22px; margin: 0; }
+.picks a { display: flex; flex-direction: column; padding: 12px 0; min-height: 44px; text-decoration: none; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+/* In the Android app the page runs under the phone's status and gesture bars. */
+.top { padding-top: max(8px, env(safe-area-inset-top)); }
+main { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); background: var(--card); z-index: 1; }

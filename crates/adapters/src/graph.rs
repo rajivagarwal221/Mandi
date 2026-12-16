@@ -14,6 +14,30 @@ pub const MAX_STEPS: i64 = 3;
 /// computer. It connects everybody, so it says nothing about anybody.
 const CROWD: i64 = 20;
 
+/// Connects, and makes sure ids are unique for each kind of node.
+pub(crate) async fn open(
+    url: &str,
+    user: &str,
+    password: &str,
+    labels: &[&str],
+) -> anyhow::Result<Neo> {
+    let config = ConfigBuilder::default()
+        .uri(url)
+        .user(user)
+        .password(password)
+        .max_connections(4)
+        .build()?;
+    let neo = Neo::connect(config).await?;
+    for label in labels {
+        let name = label.to_lowercase();
+        let rule = format!(
+            "create constraint {name}_id if not exists for (n:{label}) require n.id is unique"
+        );
+        neo.run(query(&rule)).await?;
+    }
+    Ok(neo)
+}
+
 #[derive(Clone)]
 pub struct Graph {
     neo: Neo,
@@ -29,24 +53,11 @@ impl Graph {
         password: &str,
         space: &str,
     ) -> anyhow::Result<Graph> {
-        let config = ConfigBuilder::default()
-            .uri(url)
-            .user(user)
-            .password(password)
-            .max_connections(4)
-            .build()?;
-        let graph = Graph {
-            neo: Neo::connect(config).await?,
+        let neo = open(url, user, password, &["Customer", "Trait"]).await?;
+        Ok(Graph {
+            neo,
             space: space.to_owned(),
-        };
-        for label in ["Customer", "Trait"] {
-            let name = label.to_lowercase();
-            let rule = format!(
-                "create constraint {name}_id if not exists for (n:{label}) require n.id is unique"
-            );
-            graph.neo.run(query(&rule)).await?;
-        }
-        Ok(graph)
+        })
     }
 
     fn id(&self, what: impl std::fmt::Display) -> String {

@@ -23,4 +23,6 @@ pub enum DomainError {
     InvalidLocation,
     #[error("address must be 1 to 200 characters")]
     InvalidAddress,
+    #[error("not an Indian mobile number")]
+    InvalidPhone,
 }

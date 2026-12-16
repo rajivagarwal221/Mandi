@@ -2,6 +2,7 @@
 //! same origin, so the session cookie just works (design §8).
 
 mod api;
+mod native;
 mod pages;
 
 use leptos::{prelude::*, task::spawn_local};
@@ -43,6 +44,7 @@ fn App() -> impl IntoView {
                 <nav>
                     <a href="/">"Search"</a>
                     <a href="/orders">"Orders"</a>
+                    <a href="/friends">"Friends"</a>
                     <a href="/shops">"My shops"</a>
                     <Account/>
                 </nav>
@@ -56,6 +58,7 @@ fn App() -> impl IntoView {
                     <Route path=path!("/shops/:id") view=pages::shop::ShopPage/>
                     <Route path=path!("/store/:id") view=pages::store::StorePage/>
                     <Route path=path!("/admin") view=pages::insight::AdminPage/>
+                    <Route path=path!("/friends") view=pages::friends::FriendsPage/>
                     <Route path=path!("/orders") view=pages::orders::OrdersPage/>
                     <Route path=path!("/orders/:oid") view=pages::orders::OrderPage/>
                 </Routes>

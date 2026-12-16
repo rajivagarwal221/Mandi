@@ -1,6 +1,6 @@
 use leptos::{ev::SubmitEvent, prelude::*};
 
-use super::{ErrorLine, Notice, Photo};
+use super::{ErrorLine, Notice, Photo, friends::Picks};
 use crate::{api, money};
 
 #[component]
@@ -36,7 +36,7 @@ pub fn SearchPage() -> impl IntoView {
                     return view! { <Notice>"Searching…"</Notice> }.into_any();
                 }
                 match search.value().get() {
-                    None => view! { <Notice>"Say what you need, in English, Hindi or Hinglish. Add a price if you like, such as “under ₹500”."</Notice> }.into_any(),
+                    None => view! { <Notice>"Say what you need, in English, Hindi or Hinglish. Add a price if you like, such as “under ₹500”."</Notice> <Picks/> }.into_any(),
                     Some(Err(e)) => view! { <ErrorLine message=e.message/> }.into_any(),
                     Some(Ok(hits)) if hits.is_empty() => {
                         view! { <Notice>"Nothing matches that yet. Try another word."</Notice> }.into_any()

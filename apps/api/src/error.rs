@@ -23,6 +23,8 @@ pub enum ApiError {
     PayloadTooLarge(&'static str),
     UnsupportedMediaType,
     TooManyRequests,
+    /// Over a daily limit.
+    Limited(&'static str),
     ServiceUnavailable(&'static str),
     Internal,
 }
@@ -44,6 +46,7 @@ impl ApiError {
                 (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
             }
             ApiError::TooManyRequests => (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"),
+            ApiError::Limited(code) => (StatusCode::TOO_MANY_REQUESTS, code),
             ApiError::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }
@@ -111,6 +114,14 @@ fn message(code: &str) -> &'static str {
         "already_picked_up" => "You already have this order.",
         "order_cancelled" => "This order was cancelled.",
         "rider_assigned" => "A rider is delivering this order.",
+        "invalid_name" => "Enter your name (up to 80 characters).",
+        "name_needed" => "Add your name first, so people know who is asking.",
+        "no_phone" => "Verify your phone number first.",
+        "wrong_phone_code" => "That code is wrong or has run out. Get a new one from the bot.",
+        "too_many_contacts" => "Send at most 2,000 contacts at a time.",
+        "too_many_matches" => "You can check your contacts 3 times a day. Try again tomorrow.",
+        "too_many_requests" => "You've sent a lot of friend requests today. Try again tomorrow.",
+        "social_unavailable" => "Friends' picks are offline right now.",
         "not_held" => "Someone has already decided on this order, or it has ended.",
         "invalid_reason" => "Say why, in up to 200 characters.",
         "insight_unavailable" => {
