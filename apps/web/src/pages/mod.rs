@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod counter;
 pub mod friends;
 pub mod holds;
 pub mod inbox;

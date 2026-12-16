@@ -2,7 +2,7 @@
 
 A commerce and delivery platform for Mumbai's neighbourhood shops, written in Rust, built to show when each of 14 database types is the right tool and to measure each against plain PostgreSQL. Design: [docs/superpowers/specs/2026-12-14-mandi-polyglot-design.md](docs/superpowers/specs/2026-12-14-mandi-polyglot-design.md).
 
-**Status: Phase 6 (feeds).** Phase 0: sign-up, shops and staff roles on PostgreSQL, Redis and NATS. Phase 1: catalog in MongoDB, photos in Garage, search in Meilisearch. Phase 2: carts, orders, Razorpay test payments and a TigerBeetle ledger. Phase 3: delivery zones, rider dispatch, live tracking on QuestDB and Redis, and a rider Android app. Phase 4: late orders live on RisingWave and sales reports on ClickHouse. Phase 5a: search by meaning on Qdrant, and fraud checks on Neo4j. Phase 5b: friends and what they order, and a customer Android app. Phase 6: an inbox and a timeline of friends' orders on Cassandra.
+**Status: Phase 7 (offline).** Phase 0: sign-up, shops and staff roles on PostgreSQL, Redis and NATS. Phase 1: catalog in MongoDB, photos in Garage, search in Meilisearch. Phase 2: carts, orders, Razorpay test payments and a TigerBeetle ledger. Phase 3: delivery zones, rider dispatch, live tracking on QuestDB and Redis, and a rider Android app. Phase 4: late orders live on RisingWave and sales reports on ClickHouse. Phase 5a: search by meaning on Qdrant, and fraud checks on Neo4j. Phase 5b: friends and what they order, and a customer Android app. Phase 6: an inbox and a timeline of friends' orders on Cassandra. Phase 7: a counter app for Windows that sells and counts stock offline, on SQLite and Automerge.
 
 ## Prerequisites
 
@@ -58,8 +58,10 @@ cargo test --workspace
 | `crates/adapters` | Postgres schema (`migrations/`) and data access. |
 | `crates/auth` | Argon2 password hashing, Redis sessions, login rate limiting. |
 | `crates/rider-core` | The rider app's logic: API calls and the offline GPS buffer. |
+| `crates/pos-core` | The counter app's logic: offline sales and counts in SQLite, and syncing. |
+| `crates/stockcount` | A stock count several counters can edit offline and merge (Automerge). |
 | `crates/embed` | Runs the language model that turns text into meaning. |
-| `crates/ui` | Screen pieces shared by the web and rider apps (map, prices). |
+| `crates/ui` | Screen pieces shared by the web, rider and counter apps (map, prices). |
 | `apps/api` | The axum HTTP API; also serves the web app. |
 | `apps/web` | The Leptos web app (WebAssembly). |
 | `apps/projector` | Keeps search, reports, meanings, the fraud graph, friends' picks and inboxes in step with events from NATS. |
@@ -67,6 +69,7 @@ cargo test --workspace
 | `apps/simulator` | Adds delivery zones, pretend riders and made-up sales for demos. |
 | `apps/rider` | The rider Android app (Tauri). Built separately; see its README. |
 | `apps/customer` | The customer Android app (Tauri): Mandi's web pages plus contacts and sharing. Built separately; see its README. |
+| `apps/pos` | The counter app for Windows (Tauri). Built separately; see its README. |
 | `deploy/` | Docker Compose profiles and the Postgres image. |
 
 ## Phase 1: catalog
@@ -121,5 +124,14 @@ Everyone has an inbox with an unread count. Customers hear when a held order is 
 The `feed` projector writes both to Cassandra, one partition per person with the newest first, and entries delete themselves after 90 days. Cassandra holds ids only: names, what has been read, and who may see what come from Postgres when the page is shown. A friend's orders are stored once, under the friend, so when they stop sharing there are no copies to chase.
 
 Start the `feeds` profile and run `projector feed` alongside the API and `relay`. See [docs/demo/phase-6.md](docs/demo/phase-6.md). Without it, only the inbox is off.
+
+## Phase 7: the counter app
+
+A Windows app for the shop's counter. It sells and counts stock with no internet, and catches up by itself when the connection returns. Mandi's copy of prices and stock, every sale and the count are kept in a SQLite file on that computer.
+
+- **Sales** get their id at the counter, so sending one twice records it once. The goods have already left, so a sale is never refused for lack of stock: stock stops at zero and the app says what came up short.
+- **Counts** are an Automerge document. Every counter can count at once, even offline, and Mandi adds them up. Finishing sets the stock in Postgres to what was counted, minus what online orders have reserved and what was sold since.
+
+The shop's page on the website shows counter sales too. It needs only the `core` and `catalog` profiles. See [apps/pos/README.md](apps/pos/README.md) and [docs/demo/phase-7.md](docs/demo/phase-7.md).
 
 All thirteen engines together need more memory than a 16 GB laptop has to spare. Each demo lists the few it needs; CI runs them all.

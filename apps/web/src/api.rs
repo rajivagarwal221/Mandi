@@ -304,6 +304,29 @@ pub struct Balance {
     pub posted: i64,
 }
 
+/// Sales made at the shop's own counter.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Counter {
+    pub today: Takings,
+    pub latest: Vec<CounterSale>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Takings {
+    pub sales: i64,
+    pub cash_paise: i64,
+    pub upi_paise: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct CounterSale {
+    pub sold_at: String,
+    pub paid_by: String,
+    pub total_paise: i64,
+    pub items: String,
+    pub short: Option<String>,
+}
+
 /// A failed call: the HTTP status (0 when the server couldn't be reached)
 /// and a message fit to show the person.
 #[derive(Clone, Debug, PartialEq)]

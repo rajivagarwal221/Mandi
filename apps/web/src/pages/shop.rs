@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::{
     ErrorLine, Notice, Photo,
+    counter::CounterSales,
     insight::{LateOrders, Sales},
     shop_orders::ShopOrders,
 };
@@ -61,6 +62,7 @@ pub fn ShopPage() -> impl IntoView {
                     <p class="muted">"Your role: " {s.role} " · " <a href=format!("/store/{}", shop_id())>"Open the shop page customers see"</a></p>
                     <LateOrders shop_id=shop_id()/>
                     <ShopOrders shop_id=shop_id()/>
+                    <CounterSales shop_id=shop_id()/>
                     <Sales shop_id=shop_id()/>
                     {can_edit.then(|| view! { <Location shop_id=shop_id() store=stock/> })}
                     <AddProduct shop_id=shop_id() changed=changed/>

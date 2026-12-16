@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Mandi Counter",
+  "version": "0.1.0",
+  "identifier": "in.mandi.counter",
+  "build": {
+    "frontendDist": "../ui/dist",
+    "devUrl": "http://localhost:1422",
+    "beforeDevCommand": { "cwd": "../ui", "script": "trunk serve --port 1422" },
+    "beforeBuildCommand": { "cwd": "../ui", "script": "trunk build --release" }
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "Mandi Counter", "width": 1100, "height": 760, "minWidth": 360 }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+  }
+}

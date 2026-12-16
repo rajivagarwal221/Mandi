@@ -1,5 +1,6 @@
 //! Pure domain types and rules for Mandi. No I/O lives here.
 
+mod counter;
 mod delivery;
 mod error;
 mod event;
@@ -14,6 +15,7 @@ mod role;
 mod shop;
 mod user;
 
+pub use counter::{CounterSale, PaidBy, SaleLine};
 pub use delivery::{DeliveryStatus, DropOff, OFFER_SECS, REOFFER_MINUTES};
 pub use error::DomainError;
 pub use event::{

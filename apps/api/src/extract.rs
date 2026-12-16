@@ -181,6 +181,18 @@ impl<S: Send + Sync> FromRequestParts<S> for OrderPath {
     }
 }
 
+/// A stock count id from `/shops/{id}/pos/count/{cid}/finish`.
+#[derive(Debug, Clone, Copy)]
+pub struct CountPath(pub Uuid);
+
+impl<S: Send + Sync> FromRequestParts<S> for CountPath {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        Ok(CountPath(path_uuid(parts, state, "cid").await?))
+    }
+}
+
 /// Reads the named path parameter as a UUID, so extractors work on routes
 /// with several parameters.
 async fn path_uuid<S: Send + Sync>(

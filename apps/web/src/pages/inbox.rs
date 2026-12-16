@@ -223,7 +223,7 @@ fn list<T: Clone + DeserializeOwned + Send + Sync + 'static>(
 }
 
 /// How long ago something happened, in words.
-fn ago(at: &str) -> String {
+pub fn ago(at: &str) -> String {
     let then = js_sys::Date::parse(at);
     words(((js_sys::Date::now() - then) / 60_000.0) as i64)
 }

@@ -1,0 +1,9 @@
+[package]
+name = "stockcount"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+automerge = "0.12"
+thiserror = "2.0.21"
+uuid = "1.29.3"

@@ -74,6 +74,15 @@ pub fn router(state: AppState) -> Router {
             "/shops/{id}/orders/{oid}/cancel",
             post(routes::orders::cancel_for_shop),
         )
+        .route(
+            "/shops/{id}/pos/sales",
+            post(routes::pos::sales).get(routes::pos::takings),
+        )
+        .route("/shops/{id}/pos/count", post(routes::pos::sync_count))
+        .route(
+            "/shops/{id}/pos/count/{cid}/finish",
+            post(routes::pos::finish_count),
+        )
         .route("/shops/{id}/ledger", get(routes::orders::ledger))
         .route(
             "/shops/{id}/location",

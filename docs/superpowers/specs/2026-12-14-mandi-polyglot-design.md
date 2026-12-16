@@ -196,6 +196,13 @@ Events: `friend.requested`, `friend.accepted`, `friend.removed`, `privacy.share_
 - **POS app:** sales are written to SQLite with a client-generated UUID and synced to `/pos/sync` when online. The UUID doubles as the idempotency key, so a resend never creates a duplicate sale. The stock-count sheet is an Automerge document. Counters exchange changes through `/pos/stockcount/sync` (WebSocket), and the server keeps the merged document in Garage.
 - **Rider app:** GPS pings are buffered in SQLite and uploaded in a batch when the signal comes back.
 
+**As built (2026-12-17, Phase 7).**
+- Sales go to `POST /shops/{id}/pos/sales` and counts to `POST /shops/{id}/pos/count`, plain HTTP every few seconds instead of a WebSocket. A count is a few KB and merging it twice is harmless, so a permanent connection would add only ways to fail.
+- The count is one flat map, product and counter → quantity and time. With a map per product, two counters adding the same product offline would lose one counter's number: Automerge keeps only one of two maps created at the same key.
+- Postgres still owns stock. Finishing a count sets it to what was counted, minus unshipped online orders and counter sales made since. `inventory.counted_at` stops a late-arriving sale from before the count being taken off twice.
+- Counter sales never enter TigerBeetle: the shop is paid directly, so Mandi owes nobody anything.
+- Counter times follow the API's clock, because shop computers' clocks are often wrong.
+
 **As built (2026-12-16, Phase 5a).** Mandi has no cash on delivery and no phone numbers yet. Accounts are linked by delivery address, browser and UPI id, and an order is checked when the customer's spending reaches ₹2,000 in 24 hours. It is held before payment, so a rejection needs no refund. Search puts common Hinglish words into English before asking the model: on 12 unseen Hinglish searches of ours, the right product came first 10 times instead of once.
 
 ### 7.9 Inbox and timeline

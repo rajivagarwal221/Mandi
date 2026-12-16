@@ -196,7 +196,8 @@ pub(super) async fn write_outbox<T: Serialize>(
     Ok(())
 }
 
-/// Sets a product's stock (creates the row the first time).
+/// Sets a product's stock (creates the row the first time). Someone has just
+/// looked at the shelf, so counter sales from before now no longer lower it.
 pub async fn set_stock(
     pool: &PgPool,
     shop: ShopId,
@@ -204,13 +205,15 @@ pub async fn set_stock(
     qty: i32,
 ) -> Result<(), RepoError> {
     sqlx::query(
-        "insert into inventory (product_id, shop_id, qty) values ($1, $2, $3) \
-         on conflict (product_id) do update set qty = excluded.qty \
+        "insert into inventory (product_id, shop_id, qty, counted_at) values ($1, $2, $3, $4) \
+         on conflict (product_id) do update set qty = excluded.qty, \
+         counted_at = excluded.counted_at \
          where inventory.shop_id = excluded.shop_id",
     )
     .bind(product.0)
     .bind(shop.0)
     .bind(qty)
+    .bind(Utc::now())
     .execute(pool)
     .await?;
     Ok(())
@@ -263,7 +266,10 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
     if unpaid >= MAX_UNPAID {
         return Err(RepoError::TooManyUnpaid);
     }
-    for l in &new.lines {
+    // The order everything locks stock rows in, so two checkouts can't deadlock.
+    let mut lines: Vec<_> = new.lines.iter().collect();
+    lines.sort_by_key(|l| l.product);
+    for l in lines {
         let done = sqlx::query(
             "update inventory set qty = qty - $3 \
              where product_id = $1 and shop_id = $2 and qty >= $3",

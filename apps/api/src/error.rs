@@ -129,6 +129,11 @@ fn message(code: &str) -> &'static str {
         "insight_unavailable" => {
             "This report is offline right now. Orders and payments still work."
         }
+        "too_many_sales" => "Send at most 50 sales at a time.",
+        "invalid_count" => "That isn't a stock count.",
+        "count_too_large" => "This stock count has grown too large. Finish it and start another.",
+        "count_unavailable" => "Stock counts are offline right now. Try again soon.",
+        "count_empty" => "Nobody has counted anything yet.",
         "invalid_dates" => "Choose a start and end day, at most 92 days apart.",
         _ => "Something went wrong on our side.",
     }

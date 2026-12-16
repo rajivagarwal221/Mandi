@@ -7,6 +7,7 @@ pub mod inbox;
 pub mod insight;
 pub mod orders;
 pub mod payments;
+pub mod pos;
 pub mod products;
 pub mod riders;
 pub mod search;

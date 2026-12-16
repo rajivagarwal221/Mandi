@@ -1,0 +1,18 @@
+[package]
+name = "pos"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+name = "pos_lib"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+domain = { path = "../../../crates/domain" }
+pos-core = { path = "../../../crates/pos-core" }
+serde = { version = "1.0.230", features = ["derive"] }
+tauri = { version = "2.13", features = [] }
+tokio = { version = "1.54.2", features = ["time"] }
+uuid = { version = "1.29.3", features = ["serde"] }
