@@ -64,6 +64,8 @@ impl Quantity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OrderStatus {
+    /// Waiting for a Mandi admin to look at it; nothing can be paid yet.
+    Held,
     AwaitingPayment,
     Paid,
     /// A rider has picked it up.
@@ -76,6 +78,7 @@ pub enum OrderStatus {
 impl OrderStatus {
     pub fn as_str(self) -> &'static str {
         match self {
+            OrderStatus::Held => "held",
             OrderStatus::AwaitingPayment => "awaiting_payment",
             OrderStatus::Paid => "paid",
             OrderStatus::OutForDelivery => "out_for_delivery",
@@ -87,6 +90,7 @@ impl OrderStatus {
 
     pub fn parse(s: &str) -> Option<OrderStatus> {
         [
+            OrderStatus::Held,
             OrderStatus::AwaitingPayment,
             OrderStatus::Paid,
             OrderStatus::OutForDelivery,
@@ -102,7 +106,7 @@ impl OrderStatus {
     /// (an unpaid order simply expires).
     pub fn can_cancel(self, by_staff: bool) -> bool {
         match self {
-            OrderStatus::AwaitingPayment => !by_staff,
+            OrderStatus::Held | OrderStatus::AwaitingPayment => !by_staff,
             OrderStatus::Paid => true,
             _ => false,
         }
@@ -142,6 +146,7 @@ mod tests {
     #[test]
     fn who_may_cancel_when() {
         use OrderStatus::*;
+        assert!(Held.can_cancel(false) && !Held.can_cancel(true));
         assert!(AwaitingPayment.can_cancel(false));
         assert!(Paid.can_cancel(false));
         assert!(!AwaitingPayment.can_cancel(true));
@@ -155,6 +160,7 @@ mod tests {
     fn status_round_trips_as_text() {
         use OrderStatus::*;
         for s in [
+            Held,
             AwaitingPayment,
             Paid,
             OutForDelivery,

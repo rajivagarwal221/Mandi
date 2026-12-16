@@ -87,6 +87,8 @@ async fn paid_order(pool: &PgPool, t: &Town) -> OrderId {
                 drop_off: DropOff::new("12 Hill Road", at(HOME.0, HOME.1)).unwrap(),
                 zone: t.zone,
             }),
+            hold: None,
+            traits: vec![],
         },
     )
     .await

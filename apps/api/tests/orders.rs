@@ -423,11 +423,13 @@ async fn a_payment_nobody_told_us_about_is_found(pool: PgPool) {
 
     rig.pay(&paid, "pay_quiet");
     // The other order ran out of time just before its payment went through.
-    sqlx::query("update orders set created_at = now() - interval '31 minutes' where id = $1::uuid")
-        .bind(oid(&late))
-        .execute(&rig.state.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update orders set payable_since = now() - interval '31 minutes' where id = $1::uuid",
+    )
+    .bind(oid(&late))
+    .execute(&rig.state.pool)
+    .await
+    .unwrap();
     sweep_payments(&rig.state).await;
     assert_eq!(
         order_status(&rig.app, &customer, &oid(&late)).await,
@@ -435,7 +437,7 @@ async fn a_payment_nobody_told_us_about_is_found(pool: PgPool) {
     );
     rig.pay(&late, "pay_too_late");
     sqlx::query(
-        "update orders set link_checked_at = null, created_at = created_at - interval '2 minutes'",
+        "update orders set link_checked_at = null, payable_since = payable_since - interval '2 minutes'",
     )
     .execute(&rig.state.pool)
     .await

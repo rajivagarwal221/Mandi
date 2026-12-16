@@ -111,6 +111,8 @@ fn message(code: &str) -> &'static str {
         "already_picked_up" => "You already have this order.",
         "order_cancelled" => "This order was cancelled.",
         "rider_assigned" => "A rider is delivering this order.",
+        "not_held" => "Someone has already decided on this order, or it has ended.",
+        "invalid_reason" => "Say why, in up to 200 characters.",
         "insight_unavailable" => {
             "This report is offline right now. Orders and payments still work."
         }

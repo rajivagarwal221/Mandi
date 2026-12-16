@@ -4,14 +4,15 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use domain::{
-    DropOff, Event, ORDER_CANCELLED, ORDER_DELIVERED, ORDER_EXPIRED, ORDER_OUT_FOR_DELIVERY,
-    ORDER_PAID, ORDER_PLACED, OrderId, OrderStatus, ProductId, ShopId, UserId, ZoneId,
+    DropOff, Event, ORDER_APPROVED, ORDER_CANCELLED, ORDER_DELIVERED, ORDER_EXPIRED,
+    ORDER_OUT_FOR_DELIVERY, ORDER_PAID, ORDER_PLACED, OrderId, OrderStatus, ProductId, ShopId,
+    UserId, ZoneId,
 };
 use serde::Serialize;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::{RepoError, deliveries::point};
+use super::{RepoError, deliveries::point, holds};
 
 pub struct NewLine {
     pub product: ProductId,
@@ -37,6 +38,10 @@ pub struct NewOrder {
     pub lines: Vec<NewLine>,
     /// `None` means no rider is ever sent.
     pub destination: Option<Destination>,
+    /// Why an admin must look at it before it can be paid for, if they must.
+    pub hold: Option<String>,
+    /// Hashes linking this customer to others in the fraud graph.
+    pub traits: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -237,6 +242,10 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
         .sum();
     let split = domain::split(subtotal);
     let drop = new.destination.as_ref().map(|d| &d.drop_off);
+    let status = match new.hold {
+        Some(_) => OrderStatus::Held,
+        None => OrderStatus::AwaitingPayment,
+    };
     let code = format!("{:04}", Uuid::new_v4().as_u128() % 10_000);
     let mut tx = pool.begin().await?;
     // Locks the customer, so checkouts sent at the same moment are counted too.
@@ -245,7 +254,7 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
         .execute(&mut *tx)
         .await?;
     let unpaid: i64 = sqlx::query_scalar(
-        "select count(*) from orders where customer_id = $1 and status = 'awaiting_payment'",
+        "select count(*) from orders where customer_id = $1 and status in ('held', 'awaiting_payment')",
     )
     .bind(new.customer.0)
     .fetch_one(&mut *tx)
@@ -269,7 +278,7 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
     }
     let row: OrderRow = sqlx::query_as(concat!(
         "insert into orders (id, shop_id, customer_id, status, subtotal_paise, delivery_paise, \
-         total_paise, drop_address, drop_point, zone_id, delivery_code) values ($1, $2, $3, 'awaiting_payment', \
+         total_paise, drop_address, drop_point, zone_id, delivery_code) values ($1, $2, $3, $12, \
          $4, $5, $6, $7, st_point($8, $9, 4326), $10, $11) returning ",
         order_cols!()
     ))
@@ -284,6 +293,7 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
     .bind(drop.map(|d| d.at.lat()))
     .bind(new.destination.as_ref().map(|d| d.zone.0))
     .bind(code)
+    .bind(status.as_str())
     .fetch_one(&mut *tx)
     .await?;
     for l in &new.lines {
@@ -298,6 +308,16 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
         .bind(l.qty as i32)
         .execute(&mut *tx)
         .await?;
+    }
+    if let Some(reason) = &new.hold {
+        sqlx::query("insert into order_holds (order_id, reason) values ($1, $2)")
+            .bind(new.id.0)
+            .bind(reason)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if !new.traits.is_empty() {
+        write_outbox(&mut tx, &holds::linked(new.customer, &new.traits)).await?;
     }
     let order = load(&mut *tx, vec![row]).await?.remove(0);
     write_outbox(&mut tx, &Event::new(ORDER_PLACED, order.id.0, &order)).await?;
@@ -363,7 +383,8 @@ pub async fn list_for_shop(pool: &PgPool, shop: ShopId) -> Result<Vec<Order>, Re
 
 fn event_kind(to: OrderStatus) -> &'static str {
     match to {
-        OrderStatus::AwaitingPayment => ORDER_PLACED,
+        OrderStatus::Held => ORDER_PLACED,
+        OrderStatus::AwaitingPayment => ORDER_APPROVED,
         OrderStatus::Paid => ORDER_PAID,
         OrderStatus::OutForDelivery => ORDER_OUT_FOR_DELIVERY,
         OrderStatus::Delivered => ORDER_DELIVERED,
@@ -500,7 +521,7 @@ pub async fn take_unconfirmed(pool: &PgPool) -> Result<Vec<(OrderId, String)>, R
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
         "update orders set link_checked_at = now() where id in (select id from orders o \
            where payment_link_id is not null and payment_id is null \
-           and created_at between now() - interval '1 day' and now() - interval '1 minute' \
+           and payable_since between now() - interval '1 day' and now() - interval '1 minute' \
            and (link_checked_at is null or link_checked_at < now() - case \
              when status = 'awaiting_payment' then interval '50 seconds' \
              else interval '10 minutes' end) \
@@ -513,21 +534,23 @@ pub async fn take_unconfirmed(pool: &PgPool) -> Result<Vec<(OrderId, String)>, R
     Ok(rows.into_iter().map(|(id, l)| (OrderId(id), l)).collect())
 }
 
-/// Expires unpaid orders older than `minutes` and gives their stock back.
+/// Expires orders unpaid for `minutes`, and held ones nobody decided on within
+/// a day, and gives their stock back.
 pub async fn expire_older_than(pool: &PgPool, minutes: i32) -> Result<Vec<Order>, RepoError> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "select id from orders where status = 'awaiting_payment' \
-         and created_at < now() - make_interval(mins => $1) order by id",
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "select id, status from orders where (status = 'awaiting_payment' \
+         and payable_since < now() - make_interval(mins => $1)) \
+         or (status = 'held' and payable_since < now() - interval '1 day') order by id",
     )
     .bind(minutes)
     .fetch_all(pool)
     .await?;
     let mut expired = Vec::new();
-    for id in ids {
+    for (id, status) in rows {
+        let from = OrderStatus::parse(&status).ok_or_else(|| bad_status(&status))?;
+        // Only if it is still as we saw it: it may have just been approved.
         let to = OrderStatus::Expired;
-        if let Some(o) =
-            transition(pool, OrderId(id), &[OrderStatus::AwaitingPayment], to, None).await?
-        {
+        if let Some(o) = transition(pool, OrderId(id), &[from], to, None).await? {
             expired.push(o);
         }
     }

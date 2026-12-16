@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/domain", "crates/adapters", "crates/auth", "crates/rider-core", "crates/ui", "apps/api", "apps/projector", "apps/relay", "apps/simulator", "apps/web"]
+members = ["crates/domain", "crates/adapters", "crates/auth", "crates/embed", "crates/rider-core", "crates/ui", "apps/api", "apps/projector", "apps/relay", "apps/simulator", "apps/web"]
 # Android app with its own toolchain (apps/rider/README.md).
 exclude = ["apps/rider"]
 
@@ -11,3 +11,12 @@ edition = "2024"
 # (TigerBeetle client guidance).
 [profile.release]
 overflow-checks = true
+
+# The language model is all arithmetic: without this, a search takes seconds
+# in development builds.
+[profile.dev.package]
+candle-core = { opt-level = 3 }
+candle-nn = { opt-level = 3 }
+gemm = { opt-level = 3 }
+gemm-common = { opt-level = 3 }
+gemm-f32 = { opt-level = 3 }

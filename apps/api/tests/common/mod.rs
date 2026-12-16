@@ -50,6 +50,8 @@ pub struct Seen {
     pub paid: HashMap<String, Vec<(String, i64)>>,
     /// While set, refund requests fail.
     pub refunds_down: bool,
+    /// The UPI id everyone pays from, if they pay by UPI.
+    pub upi: Option<String>,
 }
 
 pub async fn fake_razorpay() -> (String, Arc<Mutex<Seen>>) {
@@ -91,7 +93,7 @@ pub async fn fake_razorpay() -> (String, Arc<Mutex<Seen>>) {
                     .filter(|r| r.0 == id)
                     .filter_map(|r| r.1["amount"].as_i64())
                     .sum();
-                Json(json!({"id": id, "amount_refunded": back}))
+                Json(json!({"id": id, "amount_refunded": back, "vpa": s.upi}))
             }),
         )
         .route(
@@ -185,6 +187,8 @@ pub async fn rig_with(pool: PgPool, money_on: bool) -> Rig {
         money,
         analytics: None,
         live: None,
+        meaning: None,
+        fraud: None,
         web_dist: None,
     };
     Rig {

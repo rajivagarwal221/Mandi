@@ -25,7 +25,7 @@ pub fn SearchPage() -> impl IntoView {
                 <input
                     type="search"
                     aria-label="Search products"
-                    placeholder="Try “gulab” or “chai”"
+                    placeholder="birthday gift under ₹500"
                     prop:value=move || query.get()
                     on:input=move |ev| query.set(event_target_value(&ev))
                 />
@@ -36,12 +36,15 @@ pub fn SearchPage() -> impl IntoView {
                     return view! { <Notice>"Searching…"</Notice> }.into_any();
                 }
                 match search.value().get() {
-                    None => view! { <Notice>"Search shop products in English or Hinglish."</Notice> }.into_any(),
+                    None => view! { <Notice>"Say what you need, in English, Hindi or Hinglish. Add a price if you like, such as “under ₹500”."</Notice> }.into_any(),
                     Some(Err(e)) => view! { <ErrorLine message=e.message/> }.into_any(),
                     Some(Ok(hits)) if hits.is_empty() => {
                         view! { <Notice>"Nothing matches that yet. Try another word."</Notice> }.into_any()
                     }
                     Some(Ok(hits)) => view! {
+                        {hits.iter().all(|h| !h.by_words).then(|| view! {
+                            <Notice>"Nothing uses those words. These are the closest in meaning:"</Notice>
+                        })}
                         <ul class="grid">
                             {hits.into_iter().map(|h| view! {
                                 <li class="card">

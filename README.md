@@ -2,7 +2,7 @@
 
 A commerce and delivery platform for Mumbai's neighbourhood shops, written in Rust, built to show when each of 14 database types is the right tool and to measure each against plain PostgreSQL. Design: [docs/superpowers/specs/2026-12-14-mandi-polyglot-design.md](docs/superpowers/specs/2026-12-14-mandi-polyglot-design.md).
 
-**Status: Phase 4 (insight).** Phase 0: sign-up, shops and staff roles on PostgreSQL, Redis and NATS. Phase 1: catalog in MongoDB, photos in Garage, search in Meilisearch. Phase 2: carts, orders, Razorpay test payments and a TigerBeetle ledger. Phase 3: delivery zones, rider dispatch, live tracking on QuestDB and Redis, and a rider Android app. Phase 4: late orders live on RisingWave and sales reports on ClickHouse.
+**Status: Phase 5a (intelligence).** Phase 0: sign-up, shops and staff roles on PostgreSQL, Redis and NATS. Phase 1: catalog in MongoDB, photos in Garage, search in Meilisearch. Phase 2: carts, orders, Razorpay test payments and a TigerBeetle ledger. Phase 3: delivery zones, rider dispatch, live tracking on QuestDB and Redis, and a rider Android app. Phase 4: late orders live on RisingWave and sales reports on ClickHouse. Phase 5a: search by meaning on Qdrant, and fraud checks on Neo4j.
 
 ## Prerequisites
 
@@ -27,7 +27,7 @@ cargo run -p api
 
 The API listens on `http://127.0.0.1:8080`. Try `GET /health`, or follow the walkthrough in [docs/demo/phase-0.md](docs/demo/phase-0.md).
 
-Ports used: Postgres `5433` and Redis `6380` (not 5432 and 6379, to avoid clashing with other local containers), NATS `4222` and `8222`, TigerBeetle `3001`, QuestDB `9000`, ClickHouse `8123`, RisingWave `4566`.
+Ports used: Postgres `5433` and Redis `6380` (not 5432 and 6379, to avoid clashing with other local containers), NATS `4222` and `8222`, TigerBeetle `3001`, QuestDB `9000`, ClickHouse `8123`, RisingWave `4566`, Qdrant `6333` and `6334`, Neo4j `7687`.
 
 ## Test it
 
@@ -58,10 +58,11 @@ cargo test --workspace
 | `crates/adapters` | Postgres schema (`migrations/`) and data access. |
 | `crates/auth` | Argon2 password hashing, Redis sessions, login rate limiting. |
 | `crates/rider-core` | The rider app's logic: API calls and the offline GPS buffer. |
+| `crates/embed` | Runs the language model that turns text into meaning. |
 | `crates/ui` | Screen pieces shared by the web and rider apps (map, prices). |
 | `apps/api` | The axum HTTP API; also serves the web app. |
 | `apps/web` | The Leptos web app (WebAssembly). |
-| `apps/projector` | Keeps search and the sales reports in step with events from NATS. |
+| `apps/projector` | Keeps search, reports, meanings and the fraud graph in step with events from NATS. |
 | `apps/relay` | Publishes order events from the Postgres outbox to NATS. |
 | `apps/simulator` | Adds delivery zones, pretend riders and made-up sales for demos. |
 | `apps/rider` | The rider Android app (Tauri). Built separately; see its README. |
@@ -90,3 +91,11 @@ A shop's page shows the orders running late right now (not delivered 45 minutes 
 RisingWave reads events straight from NATS and keeps the live views up to date. The `analytics` projector writes delivered orders to ClickHouse for the reports. Neither knows who the customer is or where they live, and both can be rebuilt from the event log.
 
 Start the `insight` profile as well, and run the `relay` and `projector analytics` alongside the API. See [docs/demo/phase-4.md](docs/demo/phase-4.md). Without it, only these pages are off.
+
+## Phase 5a: intelligence
+
+**Search by meaning.** "birthday gift under ₹500" finds teddies and mugs, in English, Hindi or Hinglish. A small language model runs on your own processor, Qdrant finds the closest products, and the results are merged with the keyword search. When nothing matches the words, the page says the results are only close in meaning.
+
+**Fraud checks.** Accounts are linked when they share a delivery address, a browser or a UPI id. If someone within three links of a flagged account spends ₹2,000 or more in a day, the order is held before payment until a Mandi admin approves it at `/admin`. Neo4j only ever sees keyed hashes, never an address or a device id.
+
+Get the model once with `bash deploy/models/get.sh` (480 MB, free), fill in the Phase 5a lines of `.env`, start the `intelligence` profile, and run `projector vector`, `projector graph` and `relay` alongside the API. See [docs/demo/phase-5a.md](docs/demo/phase-5a.md). Without the profile, search goes by words and orders aren't checked.

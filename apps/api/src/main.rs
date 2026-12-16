@@ -1,11 +1,11 @@
 use adapters::{
-    analytics::Analytics, bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger,
-    live::Live, mongo::ProductRepo, pg::users, positions::Positions, razorpay::Razorpay,
-    search::SearchIndex, tracks::Tracks,
+    analytics::Analytics, bus::EventBus, cart::Cart, graph::Graph, images::ImageStore,
+    ledger::Ledger, live::Live, mongo::ProductRepo, pg::users, positions::Positions,
+    razorpay::Razorpay, search::SearchIndex, tracks::Tracks, vectors::Vectors,
 };
 use api::{
-    AppState, Catalog, Money,
-    config::{CatalogConfig, Config, MoneyConfig},
+    AppState, Catalog, Fraud, Meaning, Money,
+    config::{CatalogConfig, Config, FraudConfig, MoneyConfig},
     dispatch_once, router, sweep_payments,
 };
 use auth::{LoginLimiter, SessionStore};
@@ -120,6 +120,20 @@ async fn main() {
         }
         _ => None,
     };
+    let meaning = match &config.meaning {
+        Some((url, dir)) => connect_meaning(url, dir)
+            .await
+            .inspect_err(|e| tracing::warn!(error = %e, "search by meaning is off"))
+            .ok(),
+        None => None,
+    };
+    let fraud = match &config.fraud {
+        Some(cfg) => connect_fraud(cfg)
+            .await
+            .inspect_err(|e| tracing::warn!(error = %e, "fraud checks are off"))
+            .ok(),
+        None => None,
+    };
     let web_dist = config
         .web_dist
         .clone()
@@ -141,6 +155,8 @@ async fn main() {
         money,
         analytics,
         live,
+        meaning,
+        fraud,
         web_dist,
     };
 
@@ -198,6 +214,30 @@ async fn admin_command(pool: &sqlx::PgPool, cmd: &str) {
 fn fail(what: &str, err: impl std::fmt::Display) -> ! {
     eprintln!("{what}: {err}");
     std::process::exit(1);
+}
+
+/// Loads the language model (about 500 MB of memory) and connects Qdrant.
+async fn connect_meaning(url: &str, dir: &std::path::Path) -> anyhow::Result<Meaning> {
+    let vectors = Vectors::connect(url, "products", embed::SIZE).await?;
+    let dir = dir.to_owned();
+    let embedder = tokio::task::spawn_blocking(move || embed::Embedder::load(&dir)).await??;
+    Ok(Meaning {
+        vectors,
+        embedder: std::sync::Arc::new(embedder),
+    })
+}
+
+async fn connect_fraud(cfg: &FraudConfig) -> anyhow::Result<Fraud> {
+    let key = cfg.key.trim();
+    if key.len() < 32 || key.chars().all(|c| c == '0') {
+        anyhow::bail!("FRAUD_KEY must be 64 random hex characters");
+    }
+    let graph = Graph::connect(&cfg.url, &cfg.user, &cfg.password, "mandi");
+    let graph = tokio::time::timeout(std::time::Duration::from_secs(10), graph).await??;
+    Ok(Fraud {
+        graph,
+        key: key.to_owned(),
+    })
 }
 
 /// Connects RisingWave and creates its views if needed. Gives up after a

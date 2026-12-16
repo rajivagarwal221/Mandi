@@ -2,27 +2,9 @@
 
 use std::collections::HashMap;
 
-use domain::{Product, ProductId, ShopId};
+use domain::{Budget, GLOSSARY, Product, ProductId, ShopId};
 use meilisearch_sdk::{client::Client, settings::Settings, task_info::TaskInfo};
 use serde::{Deserialize, Serialize};
-
-/// Hinglish words and the English forms they mean, treated as the same in
-/// search both ways. Meilisearch matches synonyms as whole words, so each
-/// English plural is listed too ("gulab" must find "Red roses").
-pub const HINGLISH_SYNONYMS: &[(&str, &[&str])] = &[
-    ("gulab", &["rose", "roses"]),
-    ("phool", &["flower", "flowers"]),
-    ("kela", &["banana", "bananas"]),
-    ("aloo", &["potato", "potatoes"]),
-    ("pyaz", &["onion", "onions"]),
-    ("tamatar", &["tomato", "tomatoes"]),
-    ("doodh", &["milk"]),
-    ("chai", &["tea"]),
-    ("mithai", &["sweet", "sweets"]),
-    ("sabzi", &["vegetable", "vegetables"]),
-    ("roti", &["chapati", "chapatis"]),
-    ("chawal", &["rice"]),
-];
 
 /// One search result, shaped for a result card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,18 +83,20 @@ impl SearchIndex {
             }
         }
         let mut synonyms: HashMap<String, Vec<String>> = HashMap::new();
-        for (hinglish, english) in HINGLISH_SYNONYMS {
-            let group: Vec<&str> = std::iter::once(*hinglish)
-                .chain(english.iter().copied())
-                .collect();
+        for (hinglish, english) in GLOSSARY {
+            let group: Vec<&str> = hinglish.iter().chain(*english).copied().collect();
             for word in &group {
-                let others = group.iter().filter(|w| *w != word).map(|w| w.to_string());
-                synonyms.entry(word.to_string()).or_default().extend(others);
+                let same = synonyms.entry(word.to_string()).or_default();
+                for other in group.iter().filter(|w| *w != word) {
+                    if !same.iter().any(|w| w == other) {
+                        same.push(other.to_string());
+                    }
+                }
             }
         }
         let settings = Settings::new()
             .with_searchable_attributes(["title", "description", "attribute_values"])
-            .with_filterable_attributes(["shop_id"])
+            .with_filterable_attributes(["shop_id", "price_paise"])
             .with_synonyms(synonyms);
         let task = self.client.index(&self.uid).set_settings(&settings).await?;
         self.finish(task).await
@@ -148,14 +132,31 @@ impl SearchIndex {
     }
 
     pub async fn search(&self, q: &str, limit: usize) -> anyhow::Result<Vec<SearchHit>> {
-        let results = self
-            .client
-            .index(&self.uid)
-            .search()
-            .with_query(q)
-            .with_limit(limit)
-            .execute::<SearchDoc>()
-            .await?;
+        self.search_within(q, Budget::default(), limit).await
+    }
+
+    /// Products matching the words, best first, within the budget.
+    pub async fn search_within(
+        &self,
+        q: &str,
+        budget: Budget,
+        limit: usize,
+    ) -> anyhow::Result<Vec<SearchHit>> {
+        let limits: Vec<String> = [
+            budget.min.map(|p| format!("price_paise >= {p}")),
+            budget.max.map(|p| format!("price_paise <= {p}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let filter = limits.join(" AND ");
+        let index = self.client.index(&self.uid);
+        let mut search = index.search();
+        search.with_query(q).with_limit(limit);
+        if !filter.is_empty() {
+            search.with_filter(&filter);
+        }
+        let results = search.execute::<SearchDoc>().await?;
         Ok(results
             .hits
             .into_iter()

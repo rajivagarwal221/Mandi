@@ -1,13 +1,22 @@
 //! `projector search` — keep the search index up to date.
 //! `projector analytics` — keep the sales reports up to date.
+//! `projector vector` — keep search by meaning up to date.
+//! `projector graph` — keep the fraud graph up to date.
 //! `projector rebuild <name>` — empty that one, replay every event, keep running.
 
-use adapters::{analytics::Analytics, bus::EventBus, search::SearchIndex};
+use std::sync::Arc;
+
+use adapters::{
+    analytics::Analytics, bus::EventBus, graph::Graph, search::SearchIndex, vectors::Vectors,
+};
+use embed::Embedder;
+use projector::vector::Meaning;
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 const PREFIX: &str = "mandi";
 const INDEX: &str = "products";
+const NAMES: [&str; 4] = ["search", "analytics", "vector", "graph"];
 
 fn var(name: &str) -> anyhow::Result<String> {
     std::env::var(name).map_err(|_| {
@@ -27,10 +36,10 @@ async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let (rebuild, name) = match args.as_slice() {
-        [name @ ("search" | "analytics")] => (false, *name),
-        ["rebuild", name @ ("search" | "analytics")] => (true, *name),
+        [name] if NAMES.contains(name) => (false, *name),
+        ["rebuild", name] if NAMES.contains(name) => (true, *name),
         _ => {
-            eprintln!("usage: projector [rebuild] search|analytics");
+            eprintln!("usage: projector [rebuild] {}", NAMES.join("|"));
             std::process::exit(2);
         }
     };
@@ -50,6 +59,29 @@ async fn main() -> anyhow::Result<()> {
         }
         tracing::info!("search projector running (Ctrl+C to stop)");
         return projector::search::run(&bus, &index, name, shutdown).await;
+    }
+    if name == "vector" {
+        let dir = std::path::PathBuf::from(var("MODEL_DIR")?);
+        let meaning = Meaning {
+            vectors: Vectors::connect(&var("QDRANT_URL")?, INDEX, embed::SIZE).await?,
+            embedder: Arc::new(Embedder::load(&dir)?),
+        };
+        if rebuild {
+            projector::vector::rebuild(&bus, &meaning, name).await?;
+            tracing::info!("meanings cleared; replaying every product event");
+        }
+        tracing::info!("vector projector running (Ctrl+C to stop)");
+        return projector::vector::run(&bus, &meaning, name, shutdown).await;
+    }
+    if name == "graph" {
+        let (user, password) = (var("NEO4J_USER")?, var("NEO4J_PASSWORD")?);
+        let graph = Graph::connect(&var("NEO4J_URL")?, &user, &password, PREFIX).await?;
+        if rebuild {
+            projector::graph::rebuild(&bus, &graph, name).await?;
+            tracing::info!("fraud graph cleared; replaying every account event");
+        }
+        tracing::info!("graph projector running (Ctrl+C to stop)");
+        return projector::graph::run(&bus, &graph, name, shutdown).await;
     }
     let analytics = Analytics::connect(
         &var("CLICKHOUSE_URL")?,

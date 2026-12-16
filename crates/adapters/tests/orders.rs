@@ -33,6 +33,8 @@ fn order(shop: ShopId, customer: UserId, product: ProductId, qty: u32) -> NewOrd
             qty,
         }],
         destination: None,
+        hold: None,
+        traits: vec![],
     }
 }
 
@@ -150,7 +152,7 @@ async fn expiry_takes_only_old_unpaid_orders(pool: PgPool) {
     let fresh = orders::place(&pool, order(shop, customer, p, 1))
         .await
         .unwrap();
-    sqlx::query("update orders set created_at = now() - interval '31 minutes' where id = $1")
+    sqlx::query("update orders set payable_since = now() - interval '31 minutes' where id = $1")
         .bind(old.id.0)
         .execute(&pool)
         .await

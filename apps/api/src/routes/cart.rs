@@ -1,20 +1,28 @@
 //! The customer's cart (Redis) and checkout (design §7.2 steps 1–3).
 
-use adapters::pg::{
-    orders::{self, Destination, NewLine, NewOrder},
-    shops, zones,
+use adapters::{
+    pg::{
+        orders::{self, Destination, NewLine, NewOrder, Order},
+        shops, zones,
+    },
+    razorpay::Link,
 };
-use axum::{Json, extract::State, http::StatusCode};
-use chrono::Duration;
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode, header},
+};
+use chrono::{DateTime, Duration, Utc};
 use domain::{DropOff, LatLon, OrderId, OrderStatus, ProductId, Quantity, split};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     error::ApiError,
-    extract::{ApiJson, CurrentUser, ShopPath},
+    extract::{ApiJson, CurrentUser, DEVICE_COOKIE, Device, ShopPath},
+    fraud,
     routes::{orders::money, products::catalog},
-    state::AppState,
+    state::{AppState, Money},
 };
 
 /// Unpaid orders hold stock this long (matches the payment link's expiry).
@@ -112,13 +120,15 @@ async fn destination(
 }
 
 /// `POST /cart/{id}/checkout` with `{address, lat, lon}`: reserves stock, records the order with
-/// MongoDB's prices, and opens a Razorpay payment page for it.
+/// MongoDB's prices, and opens a Razorpay payment page for it, unless an admin
+/// must look at it first.
 pub async fn checkout(
     State(state): State<AppState>,
     user: CurrentUser,
     ShopPath(shop): ShopPath,
+    device: Device,
     ApiJson(body): ApiJson<CheckoutBody>,
-) -> Result<(StatusCode, Json<Value>), ApiError> {
+) -> Result<(StatusCode, HeaderMap, Json<Value>), ApiError> {
     let cat = catalog(&state)?;
     let money = money(&state)?;
     shops::get(&state.pool, shop)
@@ -144,6 +154,16 @@ pub async fn checkout(
         return Err(ApiError::Unprocessable("cart_empty"));
     }
     let destination = destination(&state, shop, &body).await?;
+    let traits = match &state.fraud {
+        Some(f) => vec![
+            f.address(&destination.drop_off, destination.zone),
+            f.device(device.id),
+        ],
+        None => vec![],
+    };
+    let subtotal = lines.iter().map(|l| l.price_paise * i64::from(l.qty)).sum();
+    let hold = fraud::review(&state, user.id, split(subtotal).total, &traits).await?;
+    let held = hold.is_some();
     let order = orders::place(
         &state.pool,
         NewOrder {
@@ -152,14 +172,68 @@ pub async fn checkout(
             customer: user.id,
             lines,
             destination: Some(destination),
+            hold,
+            traits,
         },
     )
     .await?;
 
-    let expire_by = (order.created_at + Duration::minutes(PAYMENT_WINDOW_MINUTES)).timestamp();
+    if held {
+        tracing::warn!(order = %order.id.0, "order held for an admin to look at");
+    } else {
+        match open_payment_page(money, &order, order.created_at).await {
+            Ok(link) => {
+                orders::set_payment_link(&state.pool, order.id, &link.id, &link.short_url).await?;
+            }
+            Err(e) => {
+                // No payment page means no order: give the stock straight back.
+                tracing::error!(error = %e, order = %order.id.0, "could not create payment link");
+                orders::transition(
+                    &state.pool,
+                    order.id,
+                    &[OrderStatus::AwaitingPayment],
+                    OrderStatus::Cancelled,
+                    None,
+                )
+                .await?;
+                return Err(ApiError::ServiceUnavailable("payment_unavailable"));
+            }
+        }
+    }
+    if let Err(e) = state.cart.clear(user.id, shop).await {
+        tracing::warn!(error = %e, "could not clear cart after checkout");
+    }
+    let order = orders::get(&state.pool, order.id)
+        .await?
+        .ok_or(ApiError::Internal)?;
+    let mut headers = HeaderMap::new();
+    if device.new {
+        let secure = if state.cookie_secure { "; Secure" } else { "" };
+        let cookie = format!(
+            "{DEVICE_COOKIE}={}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000{secure}",
+            device.id
+        );
+        headers.insert(
+            header::SET_COOKIE,
+            cookie.parse().map_err(|_| ApiError::Internal)?,
+        );
+    }
+    // A held order has no payment page yet.
+    let body = json!({ "payment_url": order.payment_url, "order": order });
+    Ok((StatusCode::CREATED, headers, Json(body)))
+}
+
+/// Opens Razorpay's payment page for an order, good for 30 minutes from
+/// `since`.
+pub(crate) async fn open_payment_page(
+    money: &Money,
+    order: &Order,
+    since: DateTime<Utc>,
+) -> anyhow::Result<Link> {
+    let expire_by = (since + Duration::minutes(PAYMENT_WINDOW_MINUTES)).timestamp();
     let callback_url = format!("{}/payments/razorpay/callback", money.public_url);
     let description = format!("Mandi order {}", &order.id.0.simple().to_string()[..8]);
-    let link = match money
+    money
         .razorpay
         .create_link(
             &order.id.0.to_string(),
@@ -169,31 +243,4 @@ pub async fn checkout(
             expire_by,
         )
         .await
-    {
-        Ok(link) => link,
-        Err(e) => {
-            // No payment page means no order: give the stock straight back.
-            tracing::error!(error = %e, order = %order.id.0, "could not create payment link");
-            orders::transition(
-                &state.pool,
-                order.id,
-                &[OrderStatus::AwaitingPayment],
-                OrderStatus::Cancelled,
-                None,
-            )
-            .await?;
-            return Err(ApiError::ServiceUnavailable("payment_unavailable"));
-        }
-    };
-    orders::set_payment_link(&state.pool, order.id, &link.id, &link.short_url).await?;
-    if let Err(e) = state.cart.clear(user.id, shop).await {
-        tracing::warn!(error = %e, "could not clear cart after checkout");
-    }
-    let order = orders::get(&state.pool, order.id)
-        .await?
-        .ok_or(ApiError::Internal)?;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "order": order, "payment_url": link.short_url })),
-    ))
 }

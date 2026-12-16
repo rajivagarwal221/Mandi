@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod holds;
 pub mod insight;
 pub mod orders;
 pub mod search;

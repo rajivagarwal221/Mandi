@@ -2,6 +2,7 @@
 
 mod error;
 mod extract;
+mod fraud;
 mod routes;
 mod state;
 
@@ -25,8 +26,9 @@ use tower_http::{
 
 pub use error::ApiError;
 pub use extract::{ApiJson, CurrentUser, require};
+pub use fraud::{BIG_SPEND_PAISE, Fraud};
 pub use routes::{payments::sweep_payments, riders::dispatch_once};
-pub use state::{AppState, Catalog, Money};
+pub use state::{AppState, Catalog, Meaning, Money};
 
 /// Upload requests may carry one photo (≤ 5 MiB) plus multipart framing.
 const UPLOAD_BODY_LIMIT: usize = 6 * 1024 * 1024;
@@ -79,6 +81,17 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/shops/{id}/insight/late", get(routes::insight::late))
         .route("/shops/{id}/insight/sales", get(routes::insight::sales))
+        .route("/admin/holds", get(routes::holds::list))
+        .route("/admin/holds/{oid}/approve", post(routes::holds::approve))
+        .route("/admin/holds/{oid}/reject", post(routes::holds::reject))
+        .route(
+            "/admin/flags",
+            get(routes::holds::flags).post(routes::holds::flag),
+        )
+        .route(
+            "/admin/flags/{uid}",
+            axum::routing::delete(routes::holds::unflag),
+        )
         .route("/admin/insight", get(routes::insight::admin))
         .route("/zones", get(routes::zones::list))
         .route("/admin/zones", post(routes::zones::create))

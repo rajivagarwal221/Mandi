@@ -2,6 +2,7 @@
 //! zones, riders, deliveries and the outbox.
 
 pub mod deliveries;
+pub mod holds;
 pub mod orders;
 pub mod refunds;
 pub mod riders;

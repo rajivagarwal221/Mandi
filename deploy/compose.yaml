@@ -174,6 +174,40 @@ services:
     cpus: 4
     mem_limit: 2g
 
+  # ---- Phase 5a: intelligence ----------------------------------------------
+  qdrant:
+    profiles: ["intelligence"]
+    image: qdrant/qdrant:v1.20.4
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    # 127.0.0.1 only: no password. 6334 is the one the API uses.
+    ports: ["127.0.0.1:6333:6333", "127.0.0.1:6334:6334"]
+    volumes: ["qdrantdata:/qdrant/storage"]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/6334'"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    mem_limit: 256m
+
+  neo4j:
+    profiles: ["intelligence"]
+    image: neo4j:5.26.35-community
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER}/${NEO4J_PASSWORD}
+      NEO4J_server_memory_heap_initial__size: 320m
+      NEO4J_server_memory_heap_max__size: 320m
+      NEO4J_server_memory_pagecache_size: 64m
+      NEO4J_dbms_usage__report_enabled: "false"
+    ports: ["127.0.0.1:7687:7687"]
+    volumes: ["neo4jdata:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u $${NEO4J_AUTH%%/*} -p $${NEO4J_AUTH#*/} 'return 1'"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+    mem_limit: 1g
+
 volumes:
   pgdata:
   redisdata:
@@ -186,3 +220,5 @@ volumes:
   questdata:
   clickdata:
   risingdata:
+  qdrantdata:
+  neo4jdata:

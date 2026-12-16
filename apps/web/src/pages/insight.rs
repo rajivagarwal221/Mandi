@@ -5,7 +5,10 @@ use std::time::Duration;
 
 use leptos::{prelude::*, task::spawn_local};
 
-use super::{ErrorLine, Notice};
+use super::{
+    ErrorLine, Notice,
+    holds::{Flags, HeldOrders},
+};
 use crate::{api, money};
 
 const REFRESH: Duration = Duration::from_secs(5);
@@ -231,6 +234,8 @@ pub fn AdminPage() -> impl IntoView {
                 }.into_any(),
             }}
             {move || error.get().map(|m| view! { <ErrorLine message=m/> })}
+            <HeldOrders/>
+            <Flags/>
         </section>
     }
 }

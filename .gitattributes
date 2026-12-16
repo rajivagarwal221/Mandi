@@ -3,3 +3,4 @@
 # been modified". 0002 was first applied with Windows endings and keeps them.
 crates/adapters/migrations/*.sql text eol=lf
 crates/adapters/migrations/0002_orders.sql text eol=crlf
+deploy/**/*.sh text eol=lf

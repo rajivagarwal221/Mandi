@@ -5,6 +5,12 @@ use uuid::Uuid;
 pub const PRODUCT_UPSERTED: &str = "product.upserted";
 pub const PRODUCT_DELETED: &str = "product.deleted";
 pub const ORDER_PLACED: &str = "order.placed";
+/// An admin let a held order go ahead to payment.
+pub const ORDER_APPROVED: &str = "order.approved";
+/// An account used an address, device or UPI id (as keyed hashes).
+pub const CUSTOMER_LINKED: &str = "account.linked";
+pub const USER_FLAGGED: &str = "account.flagged";
+pub const USER_UNFLAGGED: &str = "account.unflagged";
 pub const ORDER_PAID: &str = "order.paid";
 pub const ORDER_OUT_FOR_DELIVERY: &str = "order.out_for_delivery";
 pub const DELIVERY_ASSIGNED: &str = "delivery.assigned";

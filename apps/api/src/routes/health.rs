@@ -52,6 +52,14 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
         Some(l) => check(async { l.ping().await.is_ok() }).await,
         None => "off",
     };
+    let qdrant = match &state.meaning {
+        Some(m) => check(async { m.vectors.ping().await.is_ok() }).await,
+        None => "off",
+    };
+    let neo4j = match &state.fraud {
+        Some(f) => check(async { f.graph.ping().await.is_ok() }).await,
+        None => "off",
+    };
     let parts = [
         postgres,
         redis,
@@ -63,6 +71,8 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
         questdb,
         clickhouse,
         risingwave,
+        qdrant,
+        neo4j,
     ];
     let status = if parts.contains(&"down") {
         StatusCode::SERVICE_UNAVAILABLE
@@ -76,6 +86,7 @@ pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
             "mongo": mongo, "meilisearch": meilisearch, "garage": garage,
             "tigerbeetle": tigerbeetle, "questdb": questdb,
             "clickhouse": clickhouse, "risingwave": risingwave,
+            "qdrant": qdrant, "neo4j": neo4j,
         })),
     )
 }

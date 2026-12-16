@@ -111,9 +111,13 @@ fn CartPanel(
     });
     let shop = StoredValue::new(shop);
     // Off to Razorpay's payment page; it sends the browser back to the order.
+    // An order Mandi wants to look at first has no payment page yet.
     Effect::new(move |_| {
         if let Some(Ok(c)) = checkout.value().get() {
-            let _ = window().location().set_href(&c.payment_url);
+            let next = c
+                .payment_url
+                .unwrap_or_else(|| format!("/orders/{}", c.order.id));
+            let _ = window().location().set_href(&next);
         }
     });
 

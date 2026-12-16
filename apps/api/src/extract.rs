@@ -110,6 +110,51 @@ pub async fn require(
     }
 }
 
+/// Lets only platform admins past.
+pub async fn require_admin(state: &AppState, user: UserId) -> Result<(), ApiError> {
+    if users::is_admin(&state.pool, user).await? {
+        Ok(())
+    } else {
+        Err(ApiError::AdminOnly)
+    }
+}
+
+/// An account id from `/admin/flags/{uid}`.
+#[derive(Debug, Clone, Copy)]
+pub struct AccountPath(pub UserId);
+
+impl<S: Send + Sync> FromRequestParts<S> for AccountPath {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        Ok(AccountPath(UserId(path_uuid(parts, state, "uid").await?)))
+    }
+}
+
+/// Which browser a request came from: a random id in a cookie, unrelated to
+/// who is logged in. A missing or made-up one is replaced.
+#[derive(Debug, Clone, Copy)]
+pub struct Device {
+    pub id: Uuid,
+    pub new: bool,
+}
+
+pub const DEVICE_COOKIE: &str = "mandi_device";
+
+impl<S: Send + Sync> FromRequestParts<S> for Device {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        let known = CookieJar::from_headers(&parts.headers)
+            .get(DEVICE_COOKIE)
+            .and_then(|c| Uuid::parse_str(c.value()).ok());
+        Ok(Device {
+            id: known.unwrap_or_else(Uuid::new_v4),
+            new: known.is_none(),
+        })
+    }
+}
+
 /// A product id from `/shops/{id}/products/{pid}`; malformed → 400 `bad_id`.
 #[derive(Debug, Clone, Copy)]
 pub struct ProductPath(pub Uuid);

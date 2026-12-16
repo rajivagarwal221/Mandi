@@ -1,12 +1,15 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use adapters::{
     analytics::Analytics, bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger,
     live::Live, mongo::ProductRepo, positions::Positions, razorpay::Razorpay, search::SearchIndex,
-    tracks::Tracks,
+    tracks::Tracks, vectors::Vectors,
 };
 use auth::{LoginLimiter, SessionStore};
+use embed::Embedder;
 use sqlx::PgPool;
+
+use crate::fraud::Fraud;
 
 /// Everything a request handler needs, cloned cheaply into each request.
 #[derive(Clone)]
@@ -33,8 +36,20 @@ pub struct AppState {
     /// the `insight` profile is off; those pages then answer 503.
     pub analytics: Option<Analytics>,
     pub live: Option<Live>,
+    /// Search by meaning (Qdrant and the language model). `None` when the
+    /// `intelligence` profile is off; search then goes by words alone.
+    pub meaning: Option<Meaning>,
+    /// The fraud graph in Neo4j. `None` means big orders aren't checked.
+    pub fraud: Option<Fraud>,
     /// The built web app (`trunk build`), served for non-API paths.
     pub web_dist: Option<PathBuf>,
+}
+
+/// Qdrant, and the model that turns a search into a vector for it.
+#[derive(Clone)]
+pub struct Meaning {
+    pub vectors: Vectors,
+    pub embedder: Arc<Embedder>,
 }
 
 /// MongoDB (product content), Garage (images), Meilisearch (search) and the

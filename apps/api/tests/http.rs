@@ -31,6 +31,8 @@ async fn app(pool: PgPool) -> Router {
         money: None,
         analytics: None,
         live: None,
+        meaning: None,
+        fraud: None,
         web_dist: None,
     })
 }

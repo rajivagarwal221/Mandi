@@ -15,7 +15,9 @@ hex = "0.4"
 hmac = "0.13"
 meilisearch-sdk = "0.33"
 mongodb = "3.11"
+neo4rs = "0.8.1"
 object_store = { version = "0.14", features = ["aws"] }
+qdrant-client = "1.20"
 questdb-rs = { version = "7.3", default-features = false, features = ["sync-sender-http", "ring-crypto", "tls-webpki-certs"] }
 redis = { version = "1.8.5", features = ["tokio-comp", "connection-manager"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }

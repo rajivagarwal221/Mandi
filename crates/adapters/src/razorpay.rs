@@ -67,6 +67,8 @@ pub struct Captured {
 struct PaymentState {
     #[serde(default)]
     amount_refunded: Option<i64>,
+    #[serde(default)]
+    vpa: Option<String>,
 }
 
 #[derive(Clone)]
@@ -157,6 +159,12 @@ impl Razorpay {
         let mut paid = link.payments.unwrap_or_default();
         paid.retain(|p| p.status == "captured");
         Ok(paid)
+    }
+
+    /// The UPI id a payment came from, if it was paid by UPI.
+    pub async fn upi_id(&self, payment_id: &str) -> anyhow::Result<Option<String>> {
+        let p: PaymentState = self.get(&format!("/v1/payments/{payment_id}")).await?;
+        Ok(p.vpa.filter(|v| !v.trim().is_empty()))
     }
 
     /// How much of a payment has already gone back, in paise.

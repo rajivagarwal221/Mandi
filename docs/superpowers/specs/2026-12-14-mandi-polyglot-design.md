@@ -190,6 +190,8 @@ Events: `friend.requested`, `friend.accepted`, `friend.removed`, `privacy.share_
 - **POS app:** sales are written to SQLite with a client-generated UUID and synced to `/pos/sync` when online. The UUID doubles as the idempotency key, so a resend never creates a duplicate sale. The stock-count sheet is an Automerge document. Counters exchange changes through `/pos/stockcount/sync` (WebSocket), and the server keeps the merged document in Garage.
 - **Rider app:** GPS pings are buffered in SQLite and uploaded in a batch when the signal comes back.
 
+**As built (2026-12-16, Phase 5a).** Mandi has no cash on delivery and no phone numbers yet. Accounts are linked by delivery address, browser and UPI id, and an order is checked when the customer's spending reaches ₹2,000 in 24 hours. It is held before payment, so a rejection needs no refund. Search puts common Hinglish words into English before asking the model: on 12 unseen Hinglish searches of ours, the right product came first 10 times instead of once.
+
 ## 8. Code layout (Cargo workspace)
 
 ```

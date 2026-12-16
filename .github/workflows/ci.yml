@@ -21,11 +21,20 @@ jobs:
         with:
           tool: trunk
 
-      - name: Start engines (core + catalog + money + delivery + insight profiles)
+      - name: Start engines (core + catalog + money + delivery + insight + intelligence profiles)
         run: |
           cp .env.example .env
-          docker compose -f deploy/compose.yaml --env-file .env --profile core --profile catalog --profile money --profile delivery --profile insight up -d --wait
+          docker compose -f deploy/compose.yaml --env-file .env --profile core --profile catalog --profile money --profile delivery --profile insight --profile intelligence up -d --wait
           bash deploy/garage/setup.sh
+
+      - name: Cache the language model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: model-${{ hashFiles('deploy/models/get.sh') }}
+
+      - name: Get the language model
+        run: bash deploy/models/get.sh
 
       - name: Format
         run: cargo fmt --all --check

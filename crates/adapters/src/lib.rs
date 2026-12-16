@@ -3,6 +3,7 @@
 pub mod analytics;
 pub mod bus;
 pub mod cart;
+pub mod graph;
 pub mod images;
 pub mod ledger;
 pub mod live;
@@ -12,3 +13,4 @@ pub mod positions;
 pub mod razorpay;
 pub mod search;
 pub mod tracks;
+pub mod vectors;

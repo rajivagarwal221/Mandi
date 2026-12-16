@@ -6,7 +6,7 @@
 //! or expired; `confirm` makes every case safe to repeat.
 
 use adapters::{
-    pg::{orders, refunds},
+    pg::{holds, orders, refunds},
     razorpay::{callback_signature_ok, webhook_signature_ok},
 };
 use axum::{
@@ -16,7 +16,7 @@ use axum::{
     http::HeaderMap,
     response::Redirect,
 };
-use domain::{OrderId, OrderStatus, split};
+use domain::{OrderId, OrderStatus, UserId, split};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -151,6 +151,7 @@ async fn confirm(
         )
         .await?;
         if paid.is_some() {
+            remember_payer(state, money, order.customer_id, payment_id).await;
             return Ok(());
         }
     }
@@ -170,6 +171,21 @@ async fn confirm(
         send_refunds(state, money).await;
     }
     Ok(())
+}
+
+/// Tells the fraud graph which UPI id paid (as a hash). The order is already
+/// paid, so a failure here is only logged.
+async fn remember_payer(state: &AppState, money: &Money, customer: UserId, payment_id: &str) {
+    let Some(fraud) = &state.fraud else { return };
+    let noted = async {
+        if let Some(upi) = money.razorpay.upi_id(payment_id).await? {
+            holds::link(&state.pool, customer, &[fraud.upi(&upi)]).await?;
+        }
+        anyhow::Ok(())
+    };
+    if let Err(e) = noted.await {
+        tracing::warn!(error = %e, payment_id, "could not note who paid");
+    }
 }
 
 /// Sends every refund that is due. Whatever fails stays noted for later.

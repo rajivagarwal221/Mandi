@@ -18,6 +18,10 @@ pub struct Config {
     pub clickhouse: Option<ClickhouseConfig>,
     /// RisingWave, and NATS's address as RisingWave sees it.
     pub risingwave: Option<(String, String)>,
+    /// Qdrant, and the folder with the language model.
+    pub meaning: Option<(String, PathBuf)>,
+    /// Present when `NEO4J_URL` is set.
+    pub fraud: Option<FraudConfig>,
     /// Folder holding the built web app; served only if it exists.
     pub web_dist: Option<PathBuf>,
 }
@@ -44,6 +48,14 @@ pub struct MoneyConfig {
     pub razorpay_key_secret: Option<String>,
     pub razorpay_webhook_secret: Option<String>,
     pub public_url: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct FraudConfig {
+    pub url: String,
+    pub user: String,
+    pub password: String,
+    pub key: String,
 }
 
 #[derive(Debug, Clone)]
@@ -95,6 +107,15 @@ impl Config {
             razorpay_webhook_secret: opt("RAZORPAY_WEBHOOK_SECRET"),
             public_url: opt("PUBLIC_URL").unwrap_or_else(|| format!("http://{bind_addr}")),
         });
+        let fraud = match opt("NEO4J_URL") {
+            Some(url) => Some(FraudConfig {
+                url,
+                user: var("NEO4J_USER")?,
+                password: var("NEO4J_PASSWORD")?,
+                key: var("FRAUD_KEY")?,
+            }),
+            None => None,
+        };
         let clickhouse = match opt("CLICKHOUSE_URL") {
             Some(url) => Some(ClickhouseConfig {
                 url,
@@ -114,6 +135,8 @@ impl Config {
             money,
             questdb_url: opt("QUESTDB_URL"),
             clickhouse,
+            meaning: opt("QDRANT_URL").zip(opt("MODEL_DIR").map(PathBuf::from)),
+            fraud,
             risingwave: opt("RISINGWAVE_URL").zip(opt("RISINGWAVE_NATS")),
             web_dist: std::env::var("WEB_DIST").ok().map(PathBuf::from),
         })

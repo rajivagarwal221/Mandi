@@ -34,6 +34,8 @@ pub struct Hit {
     pub title: String,
     pub price_paise: i64,
     pub image: Option<String>,
+    /// False when it is only close in meaning.
+    pub by_words: bool,
 }
 
 /// One product on a shop's public page, with what's on the shelf.
@@ -129,6 +131,23 @@ pub struct AdminView {
     pub riders: RidersNow,
 }
 
+/// An order waiting for an admin's decision.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Held {
+    pub order_id: String,
+    pub email: String,
+    pub shop_name: String,
+    pub total_paise: i64,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Flag {
+    pub user_id: String,
+    pub email: String,
+    pub reason: String,
+}
+
 /// What the customer's map shows.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Tracking {
@@ -192,7 +211,8 @@ pub struct Order {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Checkout {
     pub order: Order,
-    pub payment_url: String,
+    /// `None` when Mandi wants to look at the order first.
+    pub payment_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -267,6 +287,11 @@ async fn no_content(req: Request) -> Result<(), ApiError> {
 /// POST with no body, for actions like cancel and deliver.
 pub async fn act<T: DeserializeOwned>(path: &str) -> Result<T, ApiError> {
     read(Request::post(path).send().await.map_err(unreachable)?).await
+}
+
+/// POST a JSON body to a call that answers 204 No Content.
+pub async fn post_empty<B: Serialize>(path: &str, body: &B) -> Result<(), ApiError> {
+    no_content(Request::post(path).json(body).map_err(unreachable)?).await
 }
 
 /// PUT a JSON body to a call that answers 204 No Content.

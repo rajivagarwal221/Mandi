@@ -10,6 +10,7 @@ use crate::{api, money};
 pub fn status_label(status: &str) -> &'static str {
     match status {
         "awaiting_payment" => "Waiting for payment",
+        "held" => "We're checking this order",
         "paid" => "Paid — the shop is preparing it",
         "out_for_delivery" => "On its way",
         "delivered" => "Delivered",
@@ -81,12 +82,15 @@ pub fn OrderPage() -> impl IntoView {
                 }.into_any(),
                 Some(Err(e)) => view! { <ErrorLine message=e.message/> }.into_any(),
                 Some(Ok(o)) => {
-                    let can_cancel = matches!(o.status.as_str(), "awaiting_payment" | "paid");
+                    let can_cancel = matches!(o.status.as_str(), "held" | "awaiting_payment" | "paid");
                     let refund_note = o.status == "paid";
                     let tracked = matches!(o.status.as_str(), "paid" | "out_for_delivery" | "delivered");
                     view! {
                         <h1>"Order " {o.id.chars().take(8).collect::<String>()}</h1>
                         <p class="price">{status_label(&o.status)}</p>
+                        {(o.status == "held").then(|| view! {
+                            <p class="muted">"Some orders get a quick look before payment. You haven't been charged. Come back here to pay once it's approved, usually within a day."</p>
+                        })}
                         {o.drop_off.as_ref().map(|d| view! {
                             <p class="muted">"To " {d.address.clone()}</p>
                         })}
