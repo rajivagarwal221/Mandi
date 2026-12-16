@@ -3,16 +3,17 @@
 //! `projector vector` — keep search by meaning up to date.
 //! `projector graph` — keep the fraud graph up to date.
 //! `projector social` — keep friends' picks up to date.
+//! `projector feed` — keep inboxes and the friends' timeline up to date.
 //! `projector rebuild <name>` — empty that one, replay every event, keep running.
 
 use std::sync::Arc;
 
 use adapters::{
-    analytics::Analytics, bus::EventBus, graph::Graph, search::SearchIndex, social::Social,
-    vectors::Vectors,
+    analytics::Analytics, bus::EventBus, feeds::Feeds, graph::Graph, search::SearchIndex,
+    social::Social, vectors::Vectors,
 };
 use embed::Embedder;
-use projector::vector::Meaning;
+use projector::{feed::Feed, vector::Meaning};
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
@@ -20,7 +21,7 @@ const PREFIX: &str = "mandi";
 const INDEX: &str = "products";
 /// Friends live apart from the fraud graph, so either can be rebuilt alone.
 const SOCIAL: &str = "mandi-social";
-const NAMES: [&str; 5] = ["search", "analytics", "vector", "graph", "social"];
+const NAMES: [&str; 6] = ["search", "analytics", "vector", "graph", "social", "feed"];
 
 fn var(name: &str) -> anyhow::Result<String> {
     std::env::var(name).map_err(|_| {
@@ -96,6 +97,18 @@ async fn main() -> anyhow::Result<()> {
         }
         tracing::info!("social projector running (Ctrl+C to stop)");
         return projector::social::run(&bus, &social, name, shutdown).await;
+    }
+    if name == "feed" {
+        let feed = Feed {
+            feeds: Feeds::connect(&var("CASSANDRA_ADDR")?, PREFIX).await?,
+            pool: sqlx::PgPool::connect(&var("DATABASE_URL")?).await?,
+        };
+        if rebuild {
+            projector::feed::rebuild(&bus, &feed, name).await?;
+            tracing::info!("inboxes cleared; replaying every order and social event");
+        }
+        tracing::info!("feed projector running (Ctrl+C to stop)");
+        return projector::feed::run(&bus, &feed, name, shutdown).await;
     }
     let analytics = Analytics::connect(
         &var("CLICKHOUSE_URL")?,

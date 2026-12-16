@@ -3,6 +3,7 @@
 pub mod analytics;
 pub mod bus;
 pub mod cart;
+pub mod feeds;
 pub mod graph;
 pub mod images;
 pub mod ledger;

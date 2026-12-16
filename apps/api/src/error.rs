@@ -122,6 +122,8 @@ fn message(code: &str) -> &'static str {
         "too_many_matches" => "You can check your contacts 3 times a day. Try again tomorrow.",
         "too_many_requests" => "You've sent a lot of friend requests today. Try again tomorrow.",
         "social_unavailable" => "Friends' picks are offline right now.",
+        "inbox_unavailable" => "Your inbox is offline right now. Orders still work.",
+        "bad_page" => "That page doesn't exist. Open the inbox again.",
         "not_held" => "Someone has already decided on this order, or it has ended.",
         "invalid_reason" => "Say why, in up to 200 characters.",
         "insight_unavailable" => {

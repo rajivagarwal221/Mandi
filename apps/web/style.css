@@ -131,3 +131,8 @@ summary { cursor: pointer; color: var(--accent); min-height: 44px; display: flex
 .top { padding-top: max(8px, env(safe-area-inset-top)); }
 main { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); background: var(--card); z-index: 1; }
+
+/* Phase 6: the inbox. */
+.count { margin-left: 6px; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: #fff; font-size: .8rem; font-weight: 700; text-align: center; }
+.inbox a { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 8px 0; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.tag-new { color: var(--accent); font-size: .8rem; }

@@ -3,6 +3,7 @@
 
 pub mod deliveries;
 pub mod holds;
+pub mod inbox;
 pub mod orders;
 pub mod refunds;
 pub mod riders;

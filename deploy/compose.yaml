@@ -208,6 +208,29 @@ services:
       retries: 30
     mem_limit: 1g
 
+  # ---- Phase 6: feeds ------------------------------------------------------
+  cassandra:
+    profiles: ["feeds"]
+    image: cassandra:5.0.9
+    environment:
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 100M
+      CASSANDRA_NUM_TOKENS: "1"
+      # Drivers dial the address it announces, not the one they were given.
+      CASSANDRA_BROADCAST_RPC_ADDRESS: 127.0.0.1
+      # A single node has nobody to wait for, so it starts in seconds.
+      JVM_EXTRA_OPTS: "-Dcassandra.skip_wait_for_gossip_to_settle=0 -Dcassandra.initial_token=0"
+    # 127.0.0.1 only: it has no password.
+    ports: ["127.0.0.1:9042:9042"]
+    volumes: ["cassdata:/var/lib/cassandra"]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/9042'"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+    # Killed for memory while starting at 1 GB.
+    mem_limit: 1536m
+
 volumes:
   pgdata:
   redisdata:
@@ -222,3 +245,4 @@ volumes:
   risingdata:
   qdrantdata:
   neo4jdata:
+  cassdata:

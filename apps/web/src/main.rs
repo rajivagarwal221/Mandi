@@ -18,6 +18,8 @@ use ui::{map, money};
 #[derive(Clone, Copy)]
 pub struct Session {
     pub me: RwSignal<Option<api::Me>>,
+    /// Notices that came since the inbox was last opened.
+    pub unread: RwSignal<usize>,
 }
 
 fn main() {
@@ -29,6 +31,7 @@ fn main() {
 fn App() -> impl IntoView {
     let session = Session {
         me: RwSignal::new(None),
+        unread: RwSignal::new(0),
     };
     provide_context(session);
     spawn_local(async move {
@@ -44,6 +47,7 @@ fn App() -> impl IntoView {
                 <nav>
                     <a href="/">"Search"</a>
                     <a href="/orders">"Orders"</a>
+                    <pages::inbox::InboxLink/>
                     <a href="/friends">"Friends"</a>
                     <a href="/shops">"My shops"</a>
                     <Account/>
@@ -58,6 +62,7 @@ fn App() -> impl IntoView {
                     <Route path=path!("/shops/:id") view=pages::shop::ShopPage/>
                     <Route path=path!("/store/:id") view=pages::store::StorePage/>
                     <Route path=path!("/admin") view=pages::insight::AdminPage/>
+                    <Route path=path!("/inbox") view=pages::inbox::InboxPage/>
                     <Route path=path!("/friends") view=pages::friends::FriendsPage/>
                     <Route path=path!("/orders") view=pages::orders::OrdersPage/>
                     <Route path=path!("/orders/:oid") view=pages::orders::OrderPage/>

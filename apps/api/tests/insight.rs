@@ -105,6 +105,7 @@ async fn state(pool: PgPool, analytics: Option<Analytics>, live: Option<Live>) -
         live,
         meaning: None,
         fraud: None,
+        feeds: None,
         web_dist: None,
     }
 }

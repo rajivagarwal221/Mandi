@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod friends;
 pub mod holds;
+pub mod inbox;
 pub mod insight;
 pub mod orders;
 pub mod search;

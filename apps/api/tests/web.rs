@@ -40,6 +40,7 @@ async fn serves_web_index_when_dist_present(pool: PgPool) {
         live: None,
         meaning: None,
         fraud: None,
+        feeds: None,
         web_dist: Some(dist.clone()),
     });
     let get = |path: &str, accept: Option<&str>| {

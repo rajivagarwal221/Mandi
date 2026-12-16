@@ -11,6 +11,8 @@ pub const ORDER_APPROVED: &str = "order.approved";
 pub const CUSTOMER_LINKED: &str = "account.linked";
 pub const USER_FLAGGED: &str = "account.flagged";
 pub const USER_UNFLAGGED: &str = "account.unflagged";
+/// Someone sent a friend request.
+pub const SOCIAL_ASKED: &str = "social.asked";
 /// Two people became friends, or stopped being friends.
 pub const SOCIAL_BEFRIENDED: &str = "social.befriended";
 pub const SOCIAL_UNFRIENDED: &str = "social.unfriended";

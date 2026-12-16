@@ -52,6 +52,7 @@ async fn base_state(pool: PgPool) -> AppState {
         live: None,
         meaning: None,
         fraud: None,
+        feeds: None,
         web_dist: None,
     }
 }

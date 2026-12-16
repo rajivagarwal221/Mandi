@@ -198,6 +198,15 @@ Events: `friend.requested`, `friend.accepted`, `friend.removed`, `privacy.share_
 
 **As built (2026-12-16, Phase 5a).** Mandi has no cash on delivery and no phone numbers yet. Accounts are linked by delivery address, browser and UPI id, and an order is checked when the customer's spending reaches ₹2,000 in 24 hours. It is held before payment, so a rejection needs no refund. Search puts common Hinglish words into English before asking the model: on 12 unseen Hinglish searches of ours, the right product came first 10 times instead of once.
 
+### 7.9 Inbox and timeline
+
+**As built (2026-12-16, Phase 6).**
+- Notices are copied to each person told. Friends' orders are not: each sharer's are stored once, under their own id, and a timeline is put together when it is read. Stopping then deletes one partition, and there are no copies in other people's feeds.
+- Sharing again doesn't bring old orders back: only those after the latest yes are shown, even before the projector has deleted the rest.
+- What someone has read is in Postgres (`users.inbox_seen_at`), because a rebuild from the event log couldn't restore it.
+- One new event, `social.asked`. Nobody is told about a flag or why an order was held.
+- Cassandra needs 1.5 GB with a 512 MB heap; at 1 GB it was killed while starting.
+
 ## 8. Code layout (Cargo workspace)
 
 ```

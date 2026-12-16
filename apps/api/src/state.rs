@@ -1,9 +1,9 @@
 use std::{path::PathBuf, sync::Arc};
 
 use adapters::{
-    analytics::Analytics, bus::EventBus, cart::Cart, images::ImageStore, ledger::Ledger,
-    live::Live, mongo::ProductRepo, phones::PhoneCodes, positions::Positions, razorpay::Razorpay,
-    search::SearchIndex, social::Social, tracks::Tracks, vectors::Vectors,
+    analytics::Analytics, bus::EventBus, cart::Cart, feeds::Feeds, images::ImageStore,
+    ledger::Ledger, live::Live, mongo::ProductRepo, phones::PhoneCodes, positions::Positions,
+    razorpay::Razorpay, search::SearchIndex, social::Social, tracks::Tracks, vectors::Vectors,
 };
 use auth::{LoginLimiter, SessionStore};
 use embed::Embedder;
@@ -48,6 +48,9 @@ pub struct AppState {
     pub telegram: Option<String>,
     /// Friends and their orders in Neo4j. `None` means no picks.
     pub social: Option<Social>,
+    /// Inboxes and friends' activity in Cassandra. `None` when the `feeds`
+    /// profile is off; those pages then answer 503.
+    pub feeds: Option<Arc<Feeds>>,
     /// The built web app (`trunk build`), served for non-API paths.
     pub web_dist: Option<PathBuf>,
 }

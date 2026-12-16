@@ -3,7 +3,8 @@
 
 use adapters::{bus::EventBus, social::Social};
 use domain::{
-    Event, SOCIAL_BEFRIENDED, SOCIAL_ORDERED, SOCIAL_SHARING, SOCIAL_UNFRIENDED, ShopId, UserId,
+    Event, SOCIAL_ASKED, SOCIAL_BEFRIENDED, SOCIAL_ORDERED, SOCIAL_SHARING, SOCIAL_UNFRIENDED,
+    ShopId, UserId,
 };
 use serde::Deserialize;
 use tokio::sync::watch;
@@ -55,6 +56,8 @@ impl Project for Social {
                 self.ordered(o.user_id, o.shop_id, event.occurred_at)
                     .await?;
             }
+            // Only a question so far; the inbox is what cares.
+            SOCIAL_ASKED => {}
             _ => return Ok(false),
         }
         Ok(true)

@@ -2,11 +2,11 @@
 
 A commerce and delivery platform for Mumbai's neighbourhood shops, written in Rust, built to show when each of 14 database types is the right tool and to measure each against plain PostgreSQL. Design: [docs/superpowers/specs/2026-12-14-mandi-polyglot-design.md](docs/superpowers/specs/2026-12-14-mandi-polyglot-design.md).
 
-**Status: Phase 5b (social).** Phase 0: sign-up, shops and staff roles on PostgreSQL, Redis and NATS. Phase 1: catalog in MongoDB, photos in Garage, search in Meilisearch. Phase 2: carts, orders, Razorpay test payments and a TigerBeetle ledger. Phase 3: delivery zones, rider dispatch, live tracking on QuestDB and Redis, and a rider Android app. Phase 4: late orders live on RisingWave and sales reports on ClickHouse. Phase 5a: search by meaning on Qdrant, and fraud checks on Neo4j. Phase 5b: friends and what they order, and a customer Android app.
+**Status: Phase 6 (feeds).** Phase 0: sign-up, shops and staff roles on PostgreSQL, Redis and NATS. Phase 1: catalog in MongoDB, photos in Garage, search in Meilisearch. Phase 2: carts, orders, Razorpay test payments and a TigerBeetle ledger. Phase 3: delivery zones, rider dispatch, live tracking on QuestDB and Redis, and a rider Android app. Phase 4: late orders live on RisingWave and sales reports on ClickHouse. Phase 5a: search by meaning on Qdrant, and fraud checks on Neo4j. Phase 5b: friends and what they order, and a customer Android app. Phase 6: an inbox and a timeline of friends' orders on Cassandra.
 
 ## Prerequisites
 
-- Rust (stable, 1.88 or newer) from https://rustup.rs
+- Rust (stable, 1.94 or newer) from https://rustup.rs
 - Docker Desktop
 
 ## Run it
@@ -27,7 +27,7 @@ cargo run -p api
 
 The API listens on `http://127.0.0.1:8080`. Try `GET /health`, or follow the walkthrough in [docs/demo/phase-0.md](docs/demo/phase-0.md).
 
-Ports used: Postgres `5433` and Redis `6380` (not 5432 and 6379, to avoid clashing with other local containers), NATS `4222` and `8222`, TigerBeetle `3001`, QuestDB `9000`, ClickHouse `8123`, RisingWave `4566`, Qdrant `6333` and `6334`, Neo4j `7687`.
+Ports used: Postgres `5433` and Redis `6380` (not 5432 and 6379, to avoid clashing with other local containers), NATS `4222` and `8222`, TigerBeetle `3001`, QuestDB `9000`, ClickHouse `8123`, RisingWave `4566`, Qdrant `6333` and `6334`, Neo4j `7687`, Cassandra `9042`.
 
 ## Test it
 
@@ -62,7 +62,7 @@ cargo test --workspace
 | `crates/ui` | Screen pieces shared by the web and rider apps (map, prices). |
 | `apps/api` | The axum HTTP API; also serves the web app. |
 | `apps/web` | The Leptos web app (WebAssembly). |
-| `apps/projector` | Keeps search, reports, meanings, the fraud graph and friends' picks in step with events from NATS. |
+| `apps/projector` | Keeps search, reports, meanings, the fraud graph, friends' picks and inboxes in step with events from NATS. |
 | `apps/relay` | Publishes order events from the Postgres outbox to NATS. |
 | `apps/simulator` | Adds delivery zones, pretend riders and made-up sales for demos. |
 | `apps/rider` | The rider Android app (Tauri). Built separately; see its README. |
@@ -113,3 +113,13 @@ What keeps it private:
 - People who aren't friends are never named, and only counted when at least three ordered.
 
 Run `projector social` alongside the API and `relay`, with the `intelligence` profile for Neo4j. Verifying phone numbers needs a free Telegram bot. See [docs/demo/phase-5b.md](docs/demo/phase-5b.md).
+
+## Phase 6: inbox and timeline
+
+Everyone has an inbox with an unread count. Customers hear when a held order is approved, is on its way, is delivered, is cancelled or runs out of time. Everyone who works at a shop hears about paid orders. Friend requests arrive there too. A second list shows where friends who share have ordered.
+
+The `feed` projector writes both to Cassandra, one partition per person with the newest first, and entries delete themselves after 90 days. Cassandra holds ids only: names, what has been read, and who may see what come from Postgres when the page is shown. A friend's orders are stored once, under the friend, so when they stop sharing there are no copies to chase.
+
+Start the `feeds` profile and run `projector feed` alongside the API and `relay`. See [docs/demo/phase-6.md](docs/demo/phase-6.md). Without it, only the inbox is off.
+
+All thirteen engines together need more memory than a 16 GB laptop has to spare. Each demo lists the few it needs; CI runs them all.

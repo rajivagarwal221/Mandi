@@ -22,6 +22,8 @@ pub struct Config {
     pub meaning: Option<(String, PathBuf)>,
     /// Present when `NEO4J_URL` is set.
     pub fraud: Option<FraudConfig>,
+    /// Set when the `feeds` profile is in use.
+    pub cassandra_addr: Option<String>,
     /// The Telegram bot that verifies phone numbers: its API's address and
     /// its token.
     pub telegram: Option<(String, String)>,
@@ -140,6 +142,7 @@ impl Config {
             clickhouse,
             meaning: opt("QDRANT_URL").zip(opt("MODEL_DIR").map(PathBuf::from)),
             fraud,
+            cassandra_addr: opt("CASSANDRA_ADDR"),
             telegram: opt("TELEGRAM_BOT_TOKEN").map(|token| {
                 let base = opt("TELEGRAM_API_BASE");
                 (

@@ -192,6 +192,7 @@ pub async fn rig_with(pool: PgPool, money_on: bool) -> Rig {
         live: None,
         meaning: None,
         fraud: None,
+        feeds: None,
         web_dist: None,
     };
     Rig {

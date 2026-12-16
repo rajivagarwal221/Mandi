@@ -3,6 +3,7 @@ pub mod cart;
 pub mod health;
 pub mod holds;
 pub mod images;
+pub mod inbox;
 pub mod insight;
 pub mod orders;
 pub mod payments;

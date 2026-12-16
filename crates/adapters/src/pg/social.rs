@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use domain::{
-    Event, Phone, SOCIAL_BEFRIENDED, SOCIAL_SHARING, SOCIAL_UNFRIENDED, ShopId, UserId, ZoneId,
+    Event, Phone, SOCIAL_ASKED, SOCIAL_BEFRIENDED, SOCIAL_SHARING, SOCIAL_UNFRIENDED, ShopId,
+    UserId, ZoneId,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -74,10 +75,12 @@ async fn consent(
     what: &str,
     given: bool,
 ) -> Result<(), RepoError> {
-    sqlx::query("insert into consents (user_id, what, given) values ($1, $2, $3)")
+    // The same clock as events, so an order can be told to be before or after.
+    sqlx::query("insert into consents (user_id, what, given, at) values ($1, $2, $3, $4)")
         .bind(user.0)
         .bind(what)
         .bind(given)
+        .bind(chrono::Utc::now())
         .execute(&mut **tx)
         .await?;
     Ok(())
@@ -247,7 +250,7 @@ pub async fn ask(pool: &PgPool, from: UserId, to: UserId) -> Result<(), RepoErro
     if they_asked {
         befriend(&mut tx, from, to).await?;
     } else {
-        sqlx::query(
+        let sent = sqlx::query(
             "insert into friend_requests as r (from_user, to_user) values ($1, $2) \
              on conflict (from_user, to_user) do update \
              set declined_at = null, created_at = now() \
@@ -258,6 +261,11 @@ pub async fn ask(pool: &PgPool, from: UserId, to: UserId) -> Result<(), RepoErro
         .bind(QUIET_DAYS)
         .execute(&mut *tx)
         .await?;
+        // Asking again while it's waiting, or soon after a no, isn't news.
+        if sent.rows_affected() == 1 {
+            let payload = json!({ "from": from, "to": to });
+            write_outbox(&mut tx, &Event::new(SOCIAL_ASKED, to.0, payload)).await?;
+        }
     }
     Ok(tx.commit().await?)
 }

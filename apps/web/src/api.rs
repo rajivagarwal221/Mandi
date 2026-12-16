@@ -201,6 +201,36 @@ pub struct Picks {
     pub circle: Vec<CirclePick>,
 }
 
+/// One entry in the inbox.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Told {
+    pub at: String,
+    pub text: String,
+    pub link: String,
+    pub new: bool,
+}
+
+/// A friend who shares got an order.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Happened {
+    pub at: String,
+    pub friend: String,
+    pub shop_id: String,
+    pub shop: String,
+}
+
+/// Part of a long list, and where the next part starts.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Unread {
+    pub count: usize,
+}
+
 /// What the customer's map shows.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Tracking {

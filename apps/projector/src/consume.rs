@@ -20,14 +20,15 @@ pub(crate) trait Project: Sync {
     fn apply(&self, payload: &[u8]) -> impl Future<Output = anyhow::Result<bool>> + Send;
 }
 
-async fn consumer(bus: &EventBus, durable: &str, filter: &str) -> anyhow::Result<PullConsumer> {
+async fn consumer(bus: &EventBus, durable: &str, filters: &[&str]) -> anyhow::Result<PullConsumer> {
+    let filters = filters.iter().map(|f| format!("{}.{f}", bus.prefix()));
     let stream = bus.jetstream().get_stream(bus.stream_name()).await?;
     let consumer = stream
         .get_or_create_consumer(
             durable,
             pull::Config {
                 durable_name: Some(durable.to_owned()),
-                filter_subject: format!("{}.{filter}", bus.prefix()),
+                filter_subjects: filters.collect(),
                 deliver_policy: DeliverPolicy::All,
                 ack_policy: AckPolicy::Explicit,
                 // One event in flight at a time keeps updates to the same
@@ -47,10 +48,22 @@ pub(crate) async fn run(
     bus: &EventBus,
     durable: &str,
     filter: &str,
+    shutdown: watch::Receiver<bool>,
+    target: &impl Project,
+) -> anyhow::Result<()> {
+    run_many(bus, durable, &[filter], shutdown, target).await
+}
+
+/// Like [`run`], for events matching any of several filters, still in the
+/// order they happened.
+pub(crate) async fn run_many(
+    bus: &EventBus,
+    durable: &str,
+    filters: &[&str],
     mut shutdown: watch::Receiver<bool>,
     target: &impl Project,
 ) -> anyhow::Result<()> {
-    let mut messages = consumer(bus, durable, filter).await?.messages().await?;
+    let mut messages = consumer(bus, durable, filters).await?.messages().await?;
     loop {
         if *shutdown.borrow() {
             return Ok(());

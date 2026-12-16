@@ -2,6 +2,7 @@
 
 pub mod analytics;
 mod consume;
+pub mod feed;
 pub mod graph;
 pub mod search;
 pub mod social;

@@ -1,8 +1,8 @@
 use adapters::{
-    analytics::Analytics, bus::EventBus, cart::Cart, graph::Graph, images::ImageStore,
-    ledger::Ledger, live::Live, mongo::ProductRepo, pg::users, phones::PhoneCodes,
-    positions::Positions, razorpay::Razorpay, search::SearchIndex, social::Social,
-    telegram::Telegram, tracks::Tracks, vectors::Vectors,
+    analytics::Analytics, bus::EventBus, cart::Cart, feeds::Feeds, graph::Graph,
+    images::ImageStore, ledger::Ledger, live::Live, mongo::ProductRepo, pg::users,
+    phones::PhoneCodes, positions::Positions, razorpay::Razorpay, search::SearchIndex,
+    social::Social, telegram::Telegram, tracks::Tracks, vectors::Vectors,
 };
 use api::{
     AppState, Catalog, Fraud, Meaning, Money,
@@ -161,6 +161,13 @@ async fn main() {
             None
         }
     };
+    let feeds = match &config.cassandra_addr {
+        Some(addr) => connect_feeds(addr)
+            .await
+            .inspect_err(|e| tracing::warn!(error = %e, "Cassandra unreachable; inboxes are off"))
+            .ok(),
+        None => None,
+    };
     let web_dist = config
         .web_dist
         .clone()
@@ -187,6 +194,7 @@ async fn main() {
         phones,
         telegram,
         social,
+        feeds,
         web_dist,
     };
 
@@ -273,6 +281,12 @@ async fn connect_fraud(cfg: &FraudConfig) -> anyhow::Result<Fraud> {
 async fn connect_social(cfg: &FraudConfig) -> anyhow::Result<Social> {
     let social = Social::connect(&cfg.url, &cfg.user, &cfg.password, "mandi-social");
     tokio::time::timeout(std::time::Duration::from_secs(10), social).await?
+}
+
+async fn connect_feeds(addr: &str) -> anyhow::Result<std::sync::Arc<Feeds>> {
+    let feeds = Feeds::connect(addr, "mandi");
+    let feeds = tokio::time::timeout(std::time::Duration::from_secs(30), feeds).await??;
+    Ok(std::sync::Arc::new(feeds))
 }
 
 /// Answers the bot's messages for as long as the API runs.
