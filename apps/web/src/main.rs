@@ -2,16 +2,20 @@
 //! same origin, so the session cookie just works (design §8).
 
 mod api;
+mod art;
+mod haptics;
+mod icons;
 mod native;
 mod pages;
 
 use leptos::{prelude::*, task::spawn_local};
 use leptos_router::{
-    components::{Route, Router, Routes},
+    components::{A, Route, Router, Routes},
     hooks::use_navigate,
     path,
 };
 
+use icons::{Glyph, Icon};
 use ui::{map, money};
 
 /// Who is logged in, shared with every page.
@@ -24,6 +28,7 @@ pub struct Session {
 
 fn main() {
     console_error_panic_hook::set_once();
+    haptics::on_every_press();
     leptos::mount::mount_to_body(App);
 }
 
@@ -43,18 +48,18 @@ fn App() -> impl IntoView {
     view! {
         <Router>
             <header class="top">
-                <a href="/" class="brand">"Mandi"</a>
-                <nav>
-                    <a href="/">"Search"</a>
-                    <a href="/orders">"Orders"</a>
-                    <pages::inbox::InboxLink/>
-                    <a href="/friends">"Friends"</a>
-                    <a href="/shops">"My shops"</a>
-                    <Account/>
-                </nav>
+                <a href="/" class="brand"><span class="dot" aria-hidden="true"></span>"Mandi"</a>
+                <nav aria-label="Account"><Account/></nav>
             </header>
+            <nav class="tabbar" aria-label="Pages">
+                <A href="/" exact=true><span class="pill"><Glyph icon=Icon::Home/></span>"Home"</A>
+                <A href="/orders"><span class="pill"><Glyph icon=Icon::Bag/></span>"Orders"</A>
+                <pages::inbox::InboxLink/>
+                <A href="/friends"><span class="pill"><Glyph icon=Icon::Friends/></span>"Friends"</A>
+                <A href="/shops"><span class="pill"><Glyph icon=Icon::Store/></span>"My shops"</A>
+            </nav>
             <main>
-                <Routes fallback=|| view! { <p class="notice">"Page not found. " <a href="/">"Go to search"</a></p> }>
+                <Routes fallback=|| view! { <p class="notice">"Page not found. " <a href="/">"Go home"</a></p> }>
                     <Route path=path!("/") view=pages::search::SearchPage/>
                     <Route path=path!("/login") view=|| view! { <pages::auth::AuthPage signup=false/> }/>
                     <Route path=path!("/signup") view=|| view! { <pages::auth::AuthPage signup=true/> }/>

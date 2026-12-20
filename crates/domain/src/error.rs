@@ -15,6 +15,8 @@ pub enum DomainError {
     DescriptionTooLong,
     #[error("price must be between 1 paisa and ₹1,00,000")]
     InvalidPrice,
+    #[error("MRP must be more than the price, and at most ₹1,00,000")]
+    InvalidMrp,
     #[error("at most 20 attributes; names 1 to 40 characters, values at most 200")]
     InvalidAttributes,
     #[error("quantity must be 1 to 99")]
@@ -25,4 +27,6 @@ pub enum DomainError {
     InvalidAddress,
     #[error("not an Indian mobile number")]
     InvalidPhone,
+    #[error("coupon code or terms are not valid")]
+    InvalidCoupon,
 }

@@ -77,14 +77,19 @@ pub fn Tracker(order_id: String, status: String, moved: Callback<()>) -> impl In
     let drawing = Memo::new(move |_| seen.get().as_ref().map(scene).unwrap_or_default());
 
     view! {
-        {move || seen.get().as_ref().and_then(headline).map(|h| view! {
-            <p class="price" role="status">{h}</p>
-        })}
-        {move || seen.get().and_then(|t| t.code).map(|c| view! {
-            <p class="code">"Your delivery code: " <strong>{c}</strong></p>
-            <p class="muted">"Give it only when the order is in your hands. It proves you received it."</p>
-        })}
-        <Map scene=drawing label="Map of the shop, the delivery address and the rider"/>
-        {move || error.get().map(|m| view! { <ErrorLine message=m/> })}
+        <div class="panel stack track">
+            {move || seen.get().as_ref().and_then(headline).map(|h| view! {
+                <p class="live" role="status"><span class="pulse" aria-hidden="true"></span>{h}</p>
+            })}
+            {move || seen.get().and_then(|t| t.code).map(|c| view! {
+                <div class="codebox">
+                    <p>"Your delivery code"</p>
+                    <strong>{c}</strong>
+                    <p class="muted">"Give it only when the order is in your hands. It proves you received it."</p>
+                </div>
+            })}
+            <Map scene=drawing label="Map of the shop, the delivery address and the rider"/>
+            {move || error.get().map(|m| view! { <ErrorLine message=m/> })}
+        </div>
     }
 }

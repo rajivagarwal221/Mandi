@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use domain::{
-    DropOff, Event, ORDER_APPROVED, ORDER_CANCELLED, ORDER_DELIVERED, ORDER_EXPIRED,
+    CouponCode, DropOff, Event, ORDER_APPROVED, ORDER_CANCELLED, ORDER_DELIVERED, ORDER_EXPIRED,
     ORDER_OUT_FOR_DELIVERY, ORDER_PAID, ORDER_PLACED, OrderId, OrderStatus, ProductId,
     SOCIAL_ORDERED, ShopId, UserId, ZoneId,
 };
@@ -43,6 +43,8 @@ pub struct NewOrder {
     pub hold: Option<String>,
     /// Hashes linking this customer to others in the fraud graph.
     pub traits: Vec<String>,
+    /// A coupon and the paise it takes off, which Mandi pays.
+    pub coupon: Option<(CouponCode, i64)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -61,6 +63,9 @@ pub struct Order {
     pub status: OrderStatus,
     pub subtotal_paise: i64,
     pub delivery_paise: i64,
+    /// Off the total, paid by Mandi; 0 without a coupon.
+    pub discount_paise: i64,
+    pub coupon_code: Option<String>,
     pub total_paise: i64,
     pub payment_link_id: Option<String>,
     /// Razorpay's hosted page, while the order awaits payment.
@@ -90,6 +95,8 @@ struct OrderRow {
     status: String,
     subtotal_paise: i64,
     delivery_paise: i64,
+    discount_paise: i64,
+    coupon_code: Option<String>,
     total_paise: i64,
     payment_link_id: Option<String>,
     payment_url: Option<String>,
@@ -113,8 +120,8 @@ struct LineRow {
 /// The `orders` columns every query returns, as a literal so the SQL stays static.
 macro_rules! order_cols {
     () => {
-        "id, shop_id, customer_id, status, subtotal_paise, delivery_paise, total_paise, \
-         payment_link_id, payment_url, payment_id, drop_address, st_y(drop_point) as drop_lat, \
+        "id, shop_id, customer_id, status, subtotal_paise, delivery_paise, discount_paise, \
+         coupon_code, total_paise, payment_link_id, payment_url, payment_id, drop_address, st_y(drop_point) as drop_lat, \
          st_x(drop_point) as drop_lon, zone_id, created_at"
     };
 }
@@ -152,6 +159,8 @@ fn assemble(rows: Vec<OrderRow>, lines: Vec<LineRow>) -> Result<Vec<Order>, Repo
                 status: OrderStatus::parse(&r.status).ok_or_else(|| bad_status(&r.status))?,
                 subtotal_paise: r.subtotal_paise,
                 delivery_paise: r.delivery_paise,
+                discount_paise: r.discount_paise,
+                coupon_code: r.coupon_code,
                 total_paise: r.total_paise,
                 payment_link_id: r.payment_link_id,
                 payment_url: r.payment_url,
@@ -244,7 +253,8 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
         .iter()
         .map(|l| l.price_paise * i64::from(l.qty))
         .sum();
-    let split = domain::split(subtotal);
+    let promo = new.coupon.as_ref().map_or(0, |(_, off)| *off);
+    let split = domain::split_with_promo(subtotal, promo);
     let drop = new.destination.as_ref().map(|d| &d.drop_off);
     let status = match new.hold {
         Some(_) => OrderStatus::Held,
@@ -285,8 +295,9 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
     }
     let row: OrderRow = sqlx::query_as(concat!(
         "insert into orders (id, shop_id, customer_id, status, subtotal_paise, delivery_paise, \
-         total_paise, drop_address, drop_point, zone_id, delivery_code) values ($1, $2, $3, $12, \
-         $4, $5, $6, $7, st_point($8, $9, 4326), $10, $11) returning ",
+         total_paise, drop_address, drop_point, zone_id, delivery_code, coupon_code, discount_paise) \
+         values ($1, $2, $3, $12, $4, $5, $6, $7, st_point($8, $9, 4326), $10, $11, $13, $14) \
+         returning ",
         order_cols!()
     ))
     .bind(new.id.0)
@@ -301,6 +312,8 @@ pub async fn place(pool: &PgPool, new: NewOrder) -> Result<Order, RepoError> {
     .bind(new.destination.as_ref().map(|d| d.zone.0))
     .bind(code)
     .bind(status.as_str())
+    .bind(new.coupon.as_ref().map(|(c, _)| c.as_str()))
+    .bind(promo)
     .fetch_one(&mut *tx)
     .await?;
     for l in &new.lines {

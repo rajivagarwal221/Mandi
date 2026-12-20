@@ -58,6 +58,7 @@ fn product(title: &str) -> Product {
         title: title.to_owned(),
         description: String::new(),
         price_paise: 45_000,
+        mrp_paise: None,
         attributes: BTreeMap::new(),
         images: vec![],
         updated_at: chrono::Utc::now(),

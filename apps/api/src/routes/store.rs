@@ -1,6 +1,6 @@
 //! A shop's public storefront, and stock levels set by its staff.
 
-use adapters::pg::{orders, shops, zones};
+use adapters::pg::{orders, ratings, shops, zones};
 use axum::{Json, extract::State, http::StatusCode};
 use domain::{Permission, ProductId};
 use serde::Deserialize;
@@ -32,7 +32,7 @@ pub async fn catalog_page(
         .map(|p| {
             json!({
                 "id": p.id, "title": p.title, "description": p.description,
-                "price_paise": p.price_paise, "images": p.images,
+                "price_paise": p.price_paise, "mrp_paise": p.mrp_paise, "images": p.images,
                 "stock": stock.get(&p.id.0).copied().unwrap_or(0),
             })
         })
@@ -43,8 +43,9 @@ pub async fn catalog_page(
         Some(at) => zones::list_covering(&state.pool, at).await?,
         None => Vec::new(),
     };
+    let rating = ratings::summary(&state.pool, shop).await?;
     Ok(Json(json!({
-        "shop": { "id": shop, "name": name, "location": location, "zones": zones },
+        "shop": { "id": shop, "name": name, "location": location, "zones": zones, "rating": rating },
         "products": products,
     })))
 }

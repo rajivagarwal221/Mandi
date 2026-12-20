@@ -4,12 +4,15 @@
 use std::time::Duration;
 
 use leptos::{prelude::*, task::spawn_local};
-use leptos_router::hooks::use_location;
+use leptos_router::{components::A, hooks::use_location};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use super::{ErrorLine, Notice};
-use crate::{Session, api};
+use super::{Avatar, ErrorLine, Notice};
+use crate::{
+    Session, api,
+    icons::{Glyph, Icon},
+};
 
 const REFRESH: Duration = Duration::from_secs(30);
 
@@ -39,11 +42,11 @@ pub fn InboxLink() -> impl IntoView {
         on_cleanup(move || timer.clear());
     }
     view! {
-        <a href="/inbox">"Inbox"
+        <A href="/inbox"><span class="pill"><Glyph icon=Icon::Bell/></span>"Inbox"
             {move || badge(session.unread.get()).map(|n| view! {
                 <span class="count">{n}<span class="visually-hidden">" new"</span></span>
             })}
-        </a>
+        </A>
     }
 }
 
@@ -66,15 +69,14 @@ pub fn InboxPage() -> impl IntoView {
     let tab = RwSignal::new(Tab::Mine);
     let button = move |this: Tab, name: &'static str| {
         view! {
-            <button class="small" class:secondary=move || tab.get() != this
-                aria-pressed=move || (tab.get() == this).to_string()
+            <button type="button" aria-pressed=move || (tab.get() == this).to_string()
                 on:click=move |_| tab.set(this)>{name}</button>
         }
     };
     view! {
         <section>
             <h1>"Inbox"</h1>
-            <div class="tabs">{button(Tab::Mine, "For you")}{button(Tab::Friends, "Friends' orders")}</div>
+            <div class="seg" role="group" aria-label="Show">{button(Tab::Mine, "For you")}{button(Tab::Friends, "Friends' orders")}</div>
             {move || match tab.get() {
                 Tab::Mine => view! { <Mine/> }.into_any(),
                 Tab::Friends => view! { <Friends/> }.into_any(),
@@ -162,9 +164,12 @@ fn Mine() -> impl IntoView {
         |n| {
             view! {
                 <li>
-                    <a href=n.link>
-                        <span>{n.new.then(|| view! { <strong class="tag-new">"New "</strong> })}{n.text}</span>
-                        <span class="muted">{ago(&n.at)}</span>
+                    <a href=n.link class:unread=n.new>
+                        <span class="badge"><Glyph icon=Icon::Bell/></span>
+                        <span class="grow">
+                            <span>{n.new.then(|| view! { <strong class="tag-new">"New "</strong> })}{n.text}</span>
+                            <span class="muted">{ago(&n.at)}</span>
+                        </span>
                     </a>
                 </li>
             }
@@ -183,8 +188,11 @@ fn Friends() -> impl IntoView {
             view! {
                 <li>
                     <a href=format!("/store/{}", h.shop_id)>
-                        <span><strong>{h.friend}</strong> " ordered from " <strong>{h.shop}</strong></span>
-                        <span class="muted">{ago(&h.at)}</span>
+                        <Avatar name=h.friend.clone()/>
+                        <span class="grow">
+                            <span><strong>{h.friend}</strong> " ordered from " <strong>{h.shop}</strong></span>
+                            <span class="muted">{ago(&h.at)}</span>
+                        </span>
                     </a>
                 </li>
             }
@@ -203,7 +211,7 @@ fn list<T: Clone + DeserializeOwned + Send + Sync + 'static>(
             if items.is_empty() && pages.next.get().is_none() {
                 view! { <Notice>{empty}</Notice> }.into_any()
             } else {
-                view! { <ul class="list inbox">{items.into_iter().map(row).collect_view()}</ul> }.into_any()
+                view! { <ul class="cards inbox">{items.into_iter().map(row).collect_view()}</ul> }.into_any()
             }
         })}
         {move || pages.error.get().map(|e| if e.status == 401 {

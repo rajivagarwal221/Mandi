@@ -24,6 +24,9 @@ pub struct Product {
     pub title: String,
     pub description: String,
     pub price_paise: i64,
+    /// The printed MRP, always above the price; `None` when the shop gave none.
+    #[serde(default)]
+    pub mrp_paise: Option<i64>,
     pub images: Vec<String>,
 }
 
@@ -33,6 +36,9 @@ pub struct Hit {
     pub shop_id: String,
     pub title: String,
     pub price_paise: i64,
+    /// The printed MRP, always above the price; `None` when the shop gave none.
+    #[serde(default)]
+    pub mrp_paise: Option<i64>,
     pub image: Option<String>,
     /// False when it is only close in meaning.
     pub by_words: bool,
@@ -45,6 +51,9 @@ pub struct StoreProduct {
     pub title: String,
     pub description: String,
     pub price_paise: i64,
+    /// The printed MRP, always above the price; `None` when the shop gave none.
+    #[serde(default)]
+    pub mrp_paise: Option<i64>,
     pub images: Vec<String>,
     pub stock: i64,
 }
@@ -57,6 +66,15 @@ pub struct StoreShop {
     pub location: Option<Point>,
     /// The zones it delivers in.
     pub zones: Vec<Area>,
+    #[serde(default)]
+    pub rating: Rating,
+}
+
+/// A shop's stars: the average of `count` ratings from delivered orders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+pub struct Rating {
+    pub average: f64,
+    pub count: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -267,7 +285,37 @@ pub struct CartView {
     pub lines: Vec<CartLine>,
     pub subtotal_paise: i64,
     pub delivery_paise: i64,
+    /// Off the total from a coupon, paid by Mandi.
+    #[serde(default)]
+    pub discount_paise: i64,
     pub total_paise: i64,
+    /// The coupon the cart was priced with, once the server accepted it.
+    #[serde(default)]
+    pub coupon: Option<String>,
+    /// Why the coupon asked for can't be used.
+    #[serde(default)]
+    pub coupon_error: Option<Problem>,
+}
+
+/// An error the server reports inside a successful reply.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Problem {
+    pub message: String,
+}
+
+/// A coupon: customers see the running ones; admins see them all.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Offer {
+    pub code: String,
+    pub percent_off: i64,
+    pub max_off_paise: i64,
+    pub min_subtotal_paise: i64,
+    pub free_delivery: bool,
+    pub ends_at: String,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub uses: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -284,6 +332,10 @@ pub struct Order {
     pub status: String,
     pub subtotal_paise: i64,
     pub delivery_paise: i64,
+    #[serde(default)]
+    pub discount_paise: i64,
+    #[serde(default)]
+    pub coupon_code: Option<String>,
     pub total_paise: i64,
     pub payment_url: Option<String>,
     pub drop_off: Option<DropOff>,
@@ -377,6 +429,11 @@ pub async fn get<T: DeserializeOwned>(path: &str) -> Result<T, ApiError> {
 
 pub async fn post<B: Serialize, T: DeserializeOwned>(path: &str, body: &B) -> Result<T, ApiError> {
     let req = Request::post(path).json(body).map_err(unreachable)?;
+    read(req.send().await.map_err(unreachable)?).await
+}
+
+pub async fn patch<B: Serialize, T: DeserializeOwned>(path: &str, body: &B) -> Result<T, ApiError> {
+    let req = Request::patch(path).json(body).map_err(unreachable)?;
     read(req.send().await.map_err(unreachable)?).await
 }
 

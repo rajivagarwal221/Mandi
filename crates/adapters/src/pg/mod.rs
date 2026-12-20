@@ -1,11 +1,13 @@
 //! PostgreSQL: owner of users, shops, shop memberships, stock, orders, delivery
-//! zones, riders, deliveries, counter sales and the outbox.
+//! zones, riders, deliveries, counter sales, coupons, ratings and the outbox.
 
 pub mod counter;
+pub mod coupons;
 pub mod deliveries;
 pub mod holds;
 pub mod inbox;
 pub mod orders;
+pub mod ratings;
 pub mod refunds;
 pub mod riders;
 pub mod shops;
@@ -35,6 +37,10 @@ pub enum RepoError {
     OnDelivery,
     #[error("too many unpaid orders")]
     TooManyUnpaid,
+    #[error("a coupon with this code already exists")]
+    CouponTaken,
+    #[error("this customer has already used this coupon")]
+    CouponUsed,
     #[error("not found")]
     NotFound,
     #[error(transparent)]
@@ -49,6 +55,8 @@ impl From<sqlx::Error> for RepoError {
                 Some("shop_members_pkey") => return RepoError::AlreadyMember,
                 Some("delivery_zones_name_key") => return RepoError::ZoneExists,
                 Some("delivery_zones_area_check") => return RepoError::InvalidZone,
+                Some("coupons_pkey") => return RepoError::CouponTaken,
+                Some("orders_one_coupon_per_customer") => return RepoError::CouponUsed,
                 _ => {}
             }
         }

@@ -6,8 +6,12 @@ use std::time::Duration;
 use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
 use serde_json::{Value, json};
 
-use super::{ErrorLine, Notice};
-use crate::{Session, api, native};
+use super::{Avatar, ErrorLine, Notice};
+use crate::{
+    Session, api, haptics,
+    icons::{Glyph, Icon},
+    native,
+};
 
 /// What every part of the page needs: the page's data, and a way to change
 /// something and then load it again.
@@ -44,10 +48,14 @@ impl Ctx {
             };
             match result {
                 Ok(()) => {
+                    if say.is_some() {
+                        haptics::done();
+                    }
                     self.done.set(say);
                     self.page.refetch();
                 }
                 Err(e) => {
+                    haptics::stop();
                     // Already gone: show what's true now. Otherwise leave the
                     // page alone, so nobody has to type everything again.
                     if e.status == 404 {
@@ -135,6 +143,7 @@ fn Asking(people: Vec<api::Asking>) -> impl IntoView {
                     let (yes, no) = (p.id.clone(), p.id);
                     view! {
                         <li class="line wrap">
+                            <Avatar name=p.name.clone()/>
                             <span class="grow"><strong>{p.name}</strong> <br/> <span class="muted">{p.email}</span></span>
                             <button class="small" disabled=move || ctx.busy.get()
                                 on:click=move |_| answer(&yes, "accept", Some("You're friends now."))>"Accept"</button>
@@ -161,6 +170,7 @@ fn MyFriends(people: Vec<api::Friend>) -> impl IntoView {
                     <ul class="list">
                         {people.into_iter().map(|p| view! {
                             <li class="line">
+                                <Avatar name=p.name.clone()/>
                                 <span class="grow">{p.name}</span>
                                 <button class="secondary small" disabled=move || ctx.busy.get()
                                     on:click=move |_| ctx.change(Change::Delete(format!("/friends/{}", p.id)), None)>"Remove"</button>
@@ -275,6 +285,7 @@ fn FromContacts() -> impl IntoView {
                         let sent2 = sent.clone();
                         view! {
                             <li class="line">
+                                <Avatar name=m.name.clone()/>
                                 <span class="grow">{m.name}</span>
                                 <button type="button" class="small" disabled=move || ctx.busy.get() || sent()
                                     on:click=move |_| {
@@ -409,25 +420,44 @@ pub fn Picks() -> impl IntoView {
         Some(view! {
             {(!p.friends.is_empty()).then(|| view! {
                 <h2>"From your friends"</h2>
-                <ul class="list picks">
-                    {p.friends.into_iter().map(|f| view! {
-                        <li><a href=format!("/store/{}", f.shop_id)>
-                            <strong>{f.shop.clone()}</strong>
-                            <span class="muted">{who(&f.friend, f.others)}</span>
+                <ul class="rail picks">
+                    {p.friends.into_iter().enumerate().map(|(i, f)| view! {
+                        <li><a class="shopcard" href=format!("/store/{}", f.shop_id)>
+                            <span class="band" style=band(i)><Glyph icon=Icon::Store/></span>
+                            <span class="body">
+                                <strong>{f.shop.clone()}</strong>
+                                <span class="muted">{who(&f.friend, f.others)}</span>
+                            </span>
                         </a></li>
                     }).collect_view()}
                 </ul>
             })}
             {(!p.circle.is_empty()).then(|| view! {
                 <h2>"Popular in your circle"</h2>
-                <ul class="list picks">
-                    {p.circle.into_iter().map(|c| view! {
-                        <li><a href=format!("/store/{}", c.shop_id)><strong>{c.shop.clone()}</strong></a></li>
+                <ul class="rail picks">
+                    {p.circle.into_iter().enumerate().map(|(i, c)| view! {
+                        <li><a class="shopcard" href=format!("/store/{}", c.shop_id)>
+                            <span class="band" style=band(i + 3)><Glyph icon=Icon::Store/></span>
+                            <span class="body"><strong>{c.shop.clone()}</strong></span>
+                        </a></li>
                     }).collect_view()}
                 </ul>
             })}
         })
     }
+}
+
+/// Each shop card gets one of the aisle colours, in turn.
+fn band(i: usize) -> &'static str {
+    const BANDS: [&str; 6] = [
+        "background:#ffe7d6;color:#c2410c",
+        "background:#ddf4e4;color:#15803d",
+        "background:#ffe1ec;color:#be185d",
+        "background:#e3eeff;color:#1d4ed8",
+        "background:#fff3c4;color:#a16207",
+        "background:#ece7ff;color:#6d28d9",
+    ];
+    BANDS[i % BANDS.len()]
 }
 
 fn who(friend: &str, others: usize) -> String {

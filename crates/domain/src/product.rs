@@ -86,6 +86,31 @@ impl PricePaise {
     }
 }
 
+/// The printed maximum retail price, shown struck through with the "% off"
+/// it gives. Only allowed above the selling price, so a discount is always
+/// real: a shop can't show "₹100 ₹100, 0% off".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mrp(i64);
+
+impl Mrp {
+    pub fn new(paise: i64, price: PricePaise) -> Result<Mrp, DomainError> {
+        if paise > price.get() && paise <= PRICE_MAX_PAISE {
+            Ok(Mrp(paise))
+        } else {
+            Err(DomainError::InvalidMrp)
+        }
+    }
+
+    pub fn get(self) -> i64 {
+        self.0
+    }
+
+    /// Whole percent off, rounded down, so it never claims more than it gives.
+    pub fn percent_off(self, price: PricePaise) -> i64 {
+        (self.0 - price.get()) * 100 / self.0
+    }
+}
+
 /// Shop-type-specific details ("colour" = "red", "serves" = "2").
 /// At most 20 entries; keys 1–40 characters, values at most 200, both trimmed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +147,9 @@ pub struct Product {
     pub title: String,
     pub description: String,
     pub price_paise: i64,
+    /// The printed MRP, when the shop gives one; always above `price_paise`.
+    #[serde(default)]
+    pub mrp_paise: Option<i64>,
     pub attributes: BTreeMap<String, String>,
     pub images: Vec<String>,
     pub updated_at: DateTime<Utc>,
@@ -138,7 +166,20 @@ pub struct ProductDeleted {
 mod tests {
     use std::collections::BTreeMap;
 
-    use crate::{Attributes, DomainError, PricePaise, ProductTitle};
+    use crate::{Attributes, DomainError, Mrp, PricePaise, ProductTitle};
+
+    #[test]
+    fn mrp_must_be_above_the_price() {
+        let price = PricePaise::new(8_000).unwrap();
+        for bad in [8_000, 7_999, 0, 10_000_001] {
+            assert_eq!(Mrp::new(bad, price).unwrap_err(), DomainError::InvalidMrp);
+        }
+        let mrp = Mrp::new(10_000, price).unwrap();
+        assert_eq!(mrp.percent_off(price), 20);
+        // ₹99.01 on ₹100 is 0.99% off: it shows as 0%, never rounded up.
+        let near = PricePaise::new(9_901).unwrap();
+        assert_eq!(Mrp::new(10_000, near).unwrap().percent_off(near), 0);
+    }
 
     #[test]
     fn title_trims_and_limits() {

@@ -9,11 +9,11 @@ use adapters::{
 };
 use axum::{
     Json,
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode, header},
 };
 use chrono::{DateTime, Duration, Utc};
-use domain::{DropOff, LatLon, OrderId, OrderStatus, ProductId, Quantity, split};
+use domain::{DropOff, LatLon, OrderId, OrderStatus, ProductId, Quantity, split_with_promo};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -21,7 +21,7 @@ use crate::{
     error::ApiError,
     extract::{ApiJson, CurrentUser, DEVICE_COOKIE, Device, ShopPath},
     fraud,
-    routes::{orders::money, products::catalog},
+    routes::{coupons, orders::money, products::catalog},
     state::{AppState, Money},
 };
 
@@ -35,11 +35,20 @@ pub struct CartLine {
     // Any price the client sends is ignored: serde drops unknown fields.
 }
 
-/// `GET /cart/{id}`: the cart for one shop, priced from MongoDB right now.
+#[derive(Deserialize)]
+pub struct CartQuery {
+    /// A coupon code to price the cart with.
+    coupon: Option<String>,
+}
+
+/// `GET /cart/{id}?coupon=CODE`: the cart for one shop, priced from MongoDB
+/// right now. A coupon that can't be used is reported in `coupon_error`, and
+/// the cart is priced without it.
 pub async fn get(
     State(state): State<AppState>,
     user: CurrentUser,
     ShopPath(shop): ShopPath,
+    Query(q): Query<CartQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let cat = catalog(&state)?;
     let items = state.cart.get(user.id, shop).await?;
@@ -59,15 +68,27 @@ pub async fn get(
             "image": p.images.first(), "stock": stock.get(&pid.0).copied().unwrap_or(0),
         }));
     }
-    let (delivery, total) = if lines.is_empty() {
-        (0, 0)
+    let wanted = q.coupon.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    let (mut coupon, mut coupon_error) = (None, None);
+    if let (Some(raw), false) = (wanted, lines.is_empty()) {
+        match coupons::price(&state, user.id, raw, subtotal).await {
+            Ok(found) => coupon = Some(found),
+            Err(e @ (ApiError::Unprocessable(_) | ApiError::Conflict(_))) => {
+                coupon_error = Some(e.body());
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let (delivery, discount, total) = if lines.is_empty() {
+        (0, 0, 0)
     } else {
-        let s = split(subtotal);
-        (s.rider, s.total)
+        let s = split_with_promo(subtotal, coupon.as_ref().map_or(0, |c| c.1));
+        (s.rider, s.promo, s.total)
     };
     Ok(Json(json!({
         "shop_id": shop, "lines": lines, "subtotal_paise": subtotal,
-        "delivery_paise": delivery, "total_paise": total,
+        "delivery_paise": delivery, "discount_paise": discount, "total_paise": total,
+        "coupon": coupon.map(|c| c.0), "coupon_error": coupon_error,
     })))
 }
 
@@ -98,6 +119,9 @@ pub struct CheckoutBody {
     address: String,
     lat: f64,
     lon: f64,
+    /// Checked again here: what the cart page showed is never trusted.
+    #[serde(default)]
+    coupon: Option<String>,
 }
 
 /// Checks the drop-off and finds the zone it shares with the shop.
@@ -162,7 +186,12 @@ pub async fn checkout(
         None => vec![],
     };
     let subtotal = lines.iter().map(|l| l.price_paise * i64::from(l.qty)).sum();
-    let hold = fraud::review(&state, user.id, split(subtotal).total, &traits).await?;
+    let coupon = match body.coupon.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => Some(coupons::price(&state, user.id, raw, subtotal).await?),
+        _ => None,
+    };
+    let total = split_with_promo(subtotal, coupon.as_ref().map_or(0, |c| c.1)).total;
+    let hold = fraud::review(&state, user.id, total, &traits).await?;
     let held = hold.is_some();
     let order = orders::place(
         &state.pool,
@@ -174,6 +203,7 @@ pub async fn checkout(
             destination: Some(destination),
             hold,
             traits,
+            coupon,
         },
     )
     .await?;

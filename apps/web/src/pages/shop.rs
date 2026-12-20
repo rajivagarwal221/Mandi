@@ -3,7 +3,7 @@ use leptos_router::hooks::use_params_map;
 use serde_json::json;
 
 use super::{
-    ErrorLine, Notice, Photo,
+    ErrorLine, Notice, Photo, Price,
     counter::CounterSales,
     insight::{LateOrders, Sales},
     shop_orders::ShopOrders,
@@ -95,15 +95,27 @@ pub fn ShopPage() -> impl IntoView {
 fn AddProduct(shop_id: String, changed: Callback<()>) -> impl IntoView {
     let title = RwSignal::new(String::new());
     let price = RwSignal::new(String::new());
+    let mrp = RwSignal::new(String::new());
     let description = RwSignal::new(String::new());
     let path = format!("/shops/{shop_id}/products");
-    let add = Action::new_local(move |(t, p, d): &(String, String, String)| {
-        let (path, t, p, d) = (path.clone(), t.clone(), p.clone(), d.clone());
+    let add = Action::new_local(move |(t, p, m, d): &(String, String, String, String)| {
+        let (path, t, p, m, d) = (path.clone(), t.clone(), p.clone(), m.clone(), d.clone());
         async move {
             let Some(paise) = money::parse_rupees(&p) else {
                 return Err(api::ApiError::local("Enter a price like 450 or 450.50."));
             };
-            let body = json!({ "title": t, "price_paise": paise, "description": d });
+            let mrp_paise = match m.trim() {
+                "" => None,
+                m => match money::parse_rupees(m) {
+                    Some(v) => Some(v),
+                    None => {
+                        return Err(api::ApiError::local(
+                            "Enter the MRP like 500, or leave it empty.",
+                        ));
+                    }
+                },
+            };
+            let body = json!({ "title": t, "price_paise": paise, "mrp_paise": mrp_paise, "description": d });
             api::post::<_, api::Product>(&path, &body).await
         }
     });
@@ -111,6 +123,7 @@ fn AddProduct(shop_id: String, changed: Callback<()>) -> impl IntoView {
         if let Some(Ok(_)) = add.value().get() {
             title.set(String::new());
             price.set(String::new());
+            mrp.set(String::new());
             description.set(String::new());
             changed.run(());
         }
@@ -120,6 +133,7 @@ fn AddProduct(shop_id: String, changed: Callback<()>) -> impl IntoView {
         add.dispatch((
             title.get_untracked(),
             price.get_untracked(),
+            mrp.get_untracked(),
             description.get_untracked(),
         ));
     };
@@ -136,6 +150,12 @@ fn AddProduct(shop_id: String, changed: Callback<()>) -> impl IntoView {
                 <input required inputmode="decimal" placeholder="450"
                     prop:value=move || price.get()
                     on:input=move |ev| price.set(event_target_value(&ev))/>
+            </label>
+            <label>"MRP (₹), if printed on the pack"
+                <input inputmode="decimal" placeholder="500"
+                    prop:value=move || mrp.get()
+                    on:input=move |ev| mrp.set(event_target_value(&ev))/>
+                <span class="muted">"Customers see it struck through, with the % off. It has to be more than your price."</span>
             </label>
             <label>"Description"
                 <textarea maxlength="2000" rows="3"
@@ -191,6 +211,38 @@ fn ProductCard(
             input.set_value("");
         });
     };
+    let mrp_input = RwSignal::new(String::new());
+    let mrp_path = base.clone();
+    // Empty removes the MRP; the API takes 0 for that.
+    let on_mrp = move |ev: SubmitEvent| {
+        ev.prevent_default();
+        let raw = mrp_input.get_untracked();
+        let paise = match raw.trim() {
+            "" => 0,
+            m => match money::parse_rupees(m) {
+                Some(v) => v,
+                None => {
+                    error.set(Some(
+                        "Enter the MRP like 500, or leave it empty to remove it.".to_owned(),
+                    ));
+                    return;
+                }
+            },
+        };
+        let path = mrp_path.clone();
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match api::patch::<_, api::Product>(&path, &json!({ "mrp_paise": paise })).await {
+                Ok(_) => {
+                    mrp_input.set(String::new());
+                    changed.run(());
+                }
+                Err(e) => error.set(Some(e.message)),
+            }
+            busy.set(false);
+        });
+    };
     let stock_input = RwSignal::new(String::new());
     let stock_path = format!("/shops/{shop_id}/stock/{}", product.id);
     let on_stock = move |ev: SubmitEvent| {
@@ -229,7 +281,14 @@ fn ProductCard(
         <li class="card">
             <Photo key=product.images.first().cloned() alt=product.title.clone()/>
             <h3>{product.title.clone()}</h3>
-            <p class="price">{money::rupees(product.price_paise)}</p>
+            <Price price=product.price_paise mrp=product.mrp_paise/>
+            <form class="row tight" on:submit=on_mrp>
+                <input inputmode="decimal" aria-label="MRP in rupees, empty to remove"
+                    placeholder=if product.mrp_paise.is_some() { "New MRP" } else { "MRP" }
+                    prop:value=move || mrp_input.get()
+                    on:input=move |ev| mrp_input.set(event_target_value(&ev))/>
+                <button type="submit" class="secondary small" disabled=move || busy.get()>"Set"</button>
+            </form>
             <p class="muted">{format!("{photos} of 5 photos")} " · "
                 {move || match stock.get() {
                     Some(n) => format!("{n} in stock"),

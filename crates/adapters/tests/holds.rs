@@ -49,6 +49,7 @@ async fn place(pool: &PgPool, t: &Town, hold: Option<&str>) -> OrderId {
         destination: None,
         hold: hold.map(str::to_owned),
         traits: vec!["abc".into()],
+        coupon: None,
     };
     orders::place(pool, order).await.unwrap();
     id

@@ -89,6 +89,7 @@ async fn paid_order(pool: &PgPool, t: &Town) -> OrderId {
             }),
             hold: None,
             traits: vec![],
+            coupon: None,
         },
     )
     .await

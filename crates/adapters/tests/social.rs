@@ -174,6 +174,7 @@ async fn only_orders_delivered_while_sharing_are_told(pool: PgPool) {
             destination: None,
             hold: None,
             traits: vec![],
+            coupon: None,
         };
         orders::place(&pool, order).await.unwrap();
         for (from, to) in [

@@ -5,7 +5,7 @@ use adapters::{
     pg::{
         deliveries,
         orders::{self, Order},
-        shops, zones,
+        ratings, shops, zones,
     },
     positions::LastSeen,
 };
@@ -54,6 +54,44 @@ pub async fn get(
     OrderPath(oid): OrderPath,
 ) -> Result<Json<Order>, ApiError> {
     Ok(Json(my_order(&state, &user, oid).await?))
+}
+
+#[derive(Deserialize)]
+pub struct RatingBody {
+    stars: i16,
+}
+
+/// `GET /orders/{oid}/rating`: the stars I gave this order's shop, if any.
+pub async fn my_rating(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    OrderPath(oid): OrderPath,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    my_order(&state, &user, oid).await?;
+    let stars = ratings::for_order(&state.pool, oid, user.id).await?;
+    Ok(Json(serde_json::json!({ "stars": stars })))
+}
+
+/// `PUT /orders/{oid}/rating`: rate the shop, 1 to 5 stars, once the order
+/// has been delivered. Sending again changes the stars.
+pub async fn rate(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    OrderPath(oid): OrderPath,
+    ApiJson(body): ApiJson<RatingBody>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    if !(1..=5).contains(&body.stars) {
+        return Err(ApiError::Unprocessable("invalid_stars"));
+    }
+    let order = my_order(&state, &user, oid).await?;
+    if order.status != OrderStatus::Delivered {
+        return Err(ApiError::Conflict("not_delivered"));
+    }
+    if !ratings::rate(&state.pool, oid, user.id, body.stars).await? {
+        // Delivered a moment ago and then changed; say it plainly.
+        return Err(ApiError::Conflict("not_delivered"));
+    }
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

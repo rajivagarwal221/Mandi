@@ -24,6 +24,7 @@ fn product(title: &str, description: &str, rupees: i64) -> Product {
         title: title.into(),
         description: description.into(),
         price_paise: rupees * 100,
+        mrp_paise: None,
         attributes: BTreeMap::new(),
         images: vec![],
         updated_at: chrono::Utc::now(),

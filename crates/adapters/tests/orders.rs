@@ -35,6 +35,7 @@ fn order(shop: ShopId, customer: UserId, product: ProductId, qty: u32) -> NewOrd
         destination: None,
         hold: None,
         traits: vec![],
+        coupon: None,
     }
 }
 
