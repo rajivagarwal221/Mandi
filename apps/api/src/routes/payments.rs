@@ -16,7 +16,7 @@ use axum::{
     http::HeaderMap,
     response::Redirect,
 };
-use domain::{OrderId, OrderStatus, UserId, split};
+use domain::{OrderId, OrderStatus, UserId, split_with_promo};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -140,7 +140,11 @@ async fn confirm(
         money.ledger.ensure_accounts(order.shop_id).await?;
         money
             .ledger
-            .hold(order.id, order.shop_id, split(order.subtotal_paise))
+            .hold(
+                order.id,
+                order.shop_id,
+                split_with_promo(order.subtotal_paise, order.discount_paise),
+            )
             .await?;
         let paid = orders::transition(
             &state.pool,

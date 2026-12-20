@@ -27,4 +27,6 @@ pub enum DomainError {
     InvalidAddress,
     #[error("not an Indian mobile number")]
     InvalidPhone,
+    #[error("coupon code or terms are not valid")]
+    InvalidCoupon,
 }

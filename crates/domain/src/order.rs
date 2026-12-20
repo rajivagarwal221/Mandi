@@ -23,23 +23,35 @@ pub const DELIVERY_FEE_PAISE: i64 = 3_000;
 /// Platform commission, in percent of the item subtotal, rounded down.
 pub const COMMISSION_PERCENT: i64 = 10;
 
-/// Where the money for one order goes. `total` is what the customer pays.
+/// Where the money for one order goes. `total` is what the customer pays;
+/// `promo` is what Mandi pays on their behalf, from a coupon. Either way
+/// `shop + commission + rider == total + promo`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Split {
     pub shop: i64,
     pub commission: i64,
     pub rider: i64,
+    #[serde(default)]
+    pub promo: i64,
     pub total: i64,
 }
 
 /// Splits an item subtotal (paise) into shop, commission and delivery.
 pub fn split(subtotal: i64) -> Split {
+    split_with_promo(subtotal, 0)
+}
+
+/// Like `split`, with `promo` paise off what the customer pays, from a
+/// coupon. The shop and the rider get exactly what they would without it:
+/// Mandi pays the difference.
+pub fn split_with_promo(subtotal: i64, promo: i64) -> Split {
     let commission = subtotal * COMMISSION_PERCENT / 100;
     Split {
         shop: subtotal - commission,
         commission,
         rider: DELIVERY_FEE_PAISE,
-        total: subtotal + DELIVERY_FEE_PAISE,
+        promo,
+        total: subtotal + DELIVERY_FEE_PAISE - promo,
     }
 }
 
@@ -125,9 +137,19 @@ mod tests {
                 shop: 40_500,
                 commission: 4_500,
                 rider: 3_000,
+                promo: 0,
                 total: 48_000
             }
         );
+    }
+
+    #[test]
+    fn a_coupon_comes_out_of_mandis_pocket() {
+        let plain = split(45_000);
+        let s = split_with_promo(45_000, 13_000);
+        assert_eq!((s.shop, s.rider), (plain.shop, plain.rider));
+        assert_eq!(s.total, plain.total - 13_000);
+        assert_eq!(s.shop + s.commission + s.rider, s.total + s.promo);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod cart;
+pub mod coupons;
 pub mod health;
 pub mod holds;
 pub mod images;

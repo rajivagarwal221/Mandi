@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod counter;
+pub mod coupons;
 pub mod friends;
 pub mod holds;
 pub mod inbox;

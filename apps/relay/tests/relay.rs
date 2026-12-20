@@ -37,6 +37,7 @@ async fn publishes_in_order_once(pool: PgPool) {
             destination: None,
             hold: None,
             traits: vec![],
+            coupon: None,
         },
     )
     .await

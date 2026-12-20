@@ -1,10 +1,10 @@
 //! A shop's public page: browse, fill a cart, check out and pay (design §7.2).
 
-use leptos::{prelude::*, task::spawn_local};
+use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
 use leptos_router::hooks::use_params_map;
 use serde_json::json;
 
-use super::{ErrorLine, Notice, OffTag, Photo, Price, friends::ShareShop};
+use super::{ErrorLine, Notice, OffTag, Photo, Price, coupons::Offers, friends::ShareShop};
 use crate::{
     api, haptics,
     icons::{Glyph, Icon},
@@ -20,9 +20,18 @@ pub fn StorePage() -> impl IntoView {
         let id = shop_id();
         async move { api::get::<api::Store>(&format!("/shops/{id}/catalog")).await }
     });
+    // The coupon code the customer chose; the server says whether it applies.
+    let coupon = RwSignal::new(None::<String>);
     let cart = LocalResource::new(move || {
         let id = shop_id();
-        async move { api::get::<api::CartView>(&format!("/cart/{id}")).await }
+        let path = match coupon.get() {
+            Some(c) => format!(
+                "/cart/{id}?coupon={}",
+                String::from(js_sys::encode_uri_component(&c))
+            ),
+            None => format!("/cart/{id}"),
+        };
+        async move { api::get::<api::CartView>(&path).await }
     });
     let error = RwSignal::new(None::<String>);
     // Sets a line's quantity (0 removes it) and reloads the cart.
@@ -124,7 +133,7 @@ pub fn StorePage() -> impl IntoView {
                             </ul>
                         }.into_any()
                     }}
-                    <CartPanel shop=s.shop cart=cart set_qty=set_qty/>
+                    <CartPanel shop=s.shop cart=cart set_qty=set_qty coupon=coupon/>
                 }.into_any(),
             }}
         </section>
@@ -136,6 +145,7 @@ fn CartPanel(
     shop: api::StoreShop,
     cart: LocalResource<Result<api::CartView, api::ApiError>>,
     set_qty: Callback<(String, u32)>,
+    coupon: RwSignal<Option<String>>,
 ) -> impl IntoView {
     let path = format!("/cart/{}/checkout", shop.id);
     let address = RwSignal::new(String::new());
@@ -143,11 +153,17 @@ fn CartPanel(
     let checkout = Action::new_local(move |(): &()| {
         let path = path.clone();
         let (address, home) = (address.get_untracked(), home.get_untracked());
+        // Only a coupon the server accepted on this cart; checkout checks it again.
+        let accepted = cart
+            .get_untracked()
+            .and_then(Result::ok)
+            .and_then(|c| c.coupon);
         async move {
             let Some(p) = home else {
                 return Err(api::ApiError::local("Tap the map to show where you are."));
             };
-            let body = json!({ "address": address, "lat": p.lat, "lon": p.lon });
+            let body =
+                json!({ "address": address, "lat": p.lat, "lon": p.lon, "coupon": accepted });
             api::post::<_, api::Checkout>(&path, &body).await
         }
     });
@@ -192,6 +208,7 @@ fn CartPanel(
                             }
                         }).collect_view()}
                     </ul>
+                    <CouponBox coupon=coupon cart=c.clone()/>
                     <Bill cart=c.clone()/>
                     <a class="cartbar" href="#cart" aria-label=format!("Your cart: {}, {}. Go to the cart", items(&c), money::rupees(c.total_paise))>
                         <span>{items(&c)} " · " {money::rupees(c.total_paise)}</span>
@@ -236,11 +253,15 @@ fn Stepper(qty: u32, stock: i64, set: Callback<u32>) -> impl IntoView {
 /// delivery shows here by amount, so nothing can appear only at payment.
 #[component]
 fn Bill(cart: api::CartView) -> impl IntoView {
-    let other = cart.total_paise - cart.subtotal_paise - cart.delivery_paise;
+    let other = cart.total_paise - cart.subtotal_paise - cart.delivery_paise + cart.discount_paise;
     view! {
         <dl class="bill">
             <dt>"Items"</dt><dd>{money::rupees(cart.subtotal_paise)}</dd>
-            <dt>"Delivery, set by the shop"</dt><dd>{money::rupees(cart.delivery_paise)}</dd>
+            <dt>"Delivery"</dt><dd>{money::rupees(cart.delivery_paise)}</dd>
+            {(cart.discount_paise > 0).then(|| view! {
+                <dt class="save">{format!("Coupon {}, paid by Mandi", cart.coupon.clone().unwrap_or_default())}</dt>
+                <dd class="save">{format!("−{}", money::rupees(cart.discount_paise))}</dd>
+            })}
             <dt>"Other fees"</dt><dd>{if other == 0 { "None".to_owned() } else { money::rupees(other) }}</dd>
             <dt class="total">"You pay"</dt><dd class="total">{money::rupees(cart.total_paise)}</dd>
         </dl>
@@ -303,3 +324,45 @@ fn DropOffPicker(
     }
 }
 
+/// A code box and the running offers. The cart is priced again with the
+/// code; the server decides whether it applies and says why not.
+#[component]
+fn CouponBox(coupon: RwSignal<Option<String>>, cart: api::CartView) -> impl IntoView {
+    let typed = RwSignal::new(coupon.get_untracked().unwrap_or_default());
+    let apply = Callback::new(move |code: String| {
+        let code = code.trim().to_uppercase();
+        typed.set(code.clone());
+        coupon.set((!code.is_empty()).then_some(code));
+    });
+    let on_submit = move |ev: SubmitEvent| {
+        ev.prevent_default();
+        apply.run(typed.get_untracked());
+    };
+    let applied = Signal::derive(move || coupon.get());
+    view! {
+        <div class="couponbox stack">
+            <Offers applied=applied apply=apply/>
+            {match (&cart.coupon, &cart.coupon_error) {
+                (Some(code), _) => view! {
+                    <p class="applied" role="status">
+                        <span>{format!("{code} applied: you save {}", money::rupees(cart.discount_paise))}</span>
+                        <button type="button" class="link" on:click=move |_| {
+                            typed.set(String::new());
+                            coupon.set(None);
+                        }>"Remove"</button>
+                    </p>
+                }.into_any(),
+                (None, err) => view! {
+                    <form class="row tight" on:submit=on_submit>
+                        <input aria-label="Coupon code" placeholder="Coupon code" maxlength="20"
+                            autocapitalize="characters"
+                            prop:value=move || typed.get()
+                            on:input=move |ev| typed.set(event_target_value(&ev))/>
+                        <button type="submit" class="secondary small">"Apply"</button>
+                    </form>
+                    {err.clone().map(|e| view! { <ErrorLine message=e.message/> })}
+                }.into_any(),
+            }}
+        </div>
+    }
+}

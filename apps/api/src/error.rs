@@ -30,6 +30,13 @@ pub enum ApiError {
 }
 
 impl ApiError {
+    /// The JSON body the error would be sent as, for answers that report a
+    /// problem inside a successful reply (a coupon on the cart page).
+    pub fn body(&self) -> serde_json::Value {
+        let code = self.parts().1;
+        json!({ "error": code, "message": message(code) })
+    }
+
     fn parts(&self) -> (StatusCode, &'static str) {
         match self {
             ApiError::BadRequest(code) => (StatusCode::BAD_REQUEST, code),
@@ -79,6 +86,13 @@ fn message(code: &str) -> &'static str {
             "MRP must be more than the price, and at most ₹1,00,000. Leave it empty if there is none."
         }
         "invalid_stars" => "Choose 1 to 5 stars.",
+        "invalid_coupon" => {
+            "A coupon needs a code of 3 to 20 letters or digits, a percent from 1 to 90 with a cap of ₹1 to ₹1,000, or free delivery, and an end date within a year."
+        }
+        "coupon_taken" => "A coupon with that code already exists.",
+        "coupon_unknown" => "That coupon code isn't valid, or it has ended.",
+        "coupon_used" => "You have already used this coupon.",
+        "coupon_min_order" => "Add a little more to your cart to use this coupon.",
         "not_delivered" => "You can rate the shop once this order is delivered.",
         "invalid_attributes" => "Up to 20 details; names 1 to 40 characters, values up to 200.",
         "invalid_image" => "Upload a JPEG, PNG or WebP photo.",
@@ -165,6 +179,8 @@ impl From<RepoError> for ApiError {
             RepoError::InvalidZone => ApiError::Unprocessable("invalid_zone"),
             RepoError::RiderAssigned => ApiError::Conflict("rider_assigned"),
             RepoError::TooManyUnpaid => ApiError::Conflict("too_many_unpaid"),
+            RepoError::CouponTaken => ApiError::Conflict("coupon_taken"),
+            RepoError::CouponUsed => ApiError::Conflict("coupon_used"),
             RepoError::OnDelivery => ApiError::Conflict("on_delivery"),
             RepoError::NotFound => ApiError::NotFound,
             RepoError::Db(e) => {

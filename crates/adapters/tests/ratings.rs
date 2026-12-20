@@ -35,6 +35,7 @@ async fn only_a_delivered_order_rates_its_shop(pool: PgPool) {
             destination: None,
             hold: None,
             traits: vec![],
+            coupon: None,
         },
     )
     .await

@@ -1,8 +1,14 @@
 //! TigerBeetle: the owner of every balance (design §6 row 13, §7.2).
 //!
 //! Accounts: `1` Razorpay clearing, `2` platform commission, `3` rider pool
-//! (delivery fees until a rider has earned them), and one payable per shop and
-//! per rider, whose id is the shop's or user's UUID. Ledger `1` = INR in paise.
+//! (delivery fees until a rider has earned them), `4` promotions (what Mandi
+//! pays for coupons), and one payable per shop and per rider, whose id is the
+//! shop's or user's UUID. Ledger `1` = INR in paise.
+//!
+//! With a coupon the customer pays less than the shop, commission and rider
+//! legs add up to; a fourth leg moves the difference from promotions into
+//! clearing, so clearing still matches what Razorpay took. Mandi's earnings
+//! are commission minus promotions.
 //!
 //! Every transfer id is derived from the order id, so a retried hold, post or
 //! void is a no-op instead of a second movement of money.
@@ -17,11 +23,13 @@ use uuid::Uuid;
 pub const CLEARING: u128 = 1;
 pub const COMMISSION: u128 = 2;
 pub const RIDER_POOL: u128 = 3;
+pub const PROMOTIONS: u128 = 4;
 const LEDGER_INR: u32 = 1;
 const CODE_ORDER: u16 = 1;
 
-/// The three legs of an order's payment, by name and destination account.
-const LEGS: [&str; 3] = ["shop", "commission", "rider"];
+/// The legs of an order's payment, by name. `promo` exists only on orders
+/// with a coupon.
+const LEGS: [&str; 4] = ["shop", "commission", "rider", "promo"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
 pub struct Balance {
@@ -71,6 +79,7 @@ impl Ledger {
             account(CLEARING),
             account(COMMISSION),
             account(RIDER_POOL),
+            account(PROMOTIONS),
             account(shop.0.as_u128()),
         ])
         .await
@@ -98,30 +107,53 @@ impl Ledger {
     }
 
     /// Pending transfers from Razorpay clearing to the shop, the platform and
-    /// the rider pool, for a paid order. Call `ensure_accounts` first.
+    /// the rider pool, for a paid order, and from promotions into clearing for
+    /// a coupon. Call `ensure_accounts` first.
     pub async fn hold(&self, order: OrderId, shop: ShopId, split: Split) -> anyhow::Result<()> {
-        let to = [shop.0.as_u128(), COMMISSION, RIDER_POOL];
-        let amounts = [split.shop, split.commission, split.rider];
-        let transfers: Vec<tb::Transfer> = LEGS
-            .iter()
-            .zip(to)
-            .zip(amounts)
-            .map(|((leg, credit), amount)| tb::Transfer {
-                id: transfer_id(order, leg),
-                debit_account_id: CLEARING,
-                credit_account_id: credit,
-                amount: u128::try_from(amount).unwrap_or(0),
-                ledger: LEDGER_INR,
-                code: CODE_ORDER,
-                flags: tb::TransferFlags::Pending,
-                ..Default::default()
+        let legs = [
+            ("shop", CLEARING, shop.0.as_u128(), split.shop),
+            ("commission", CLEARING, COMMISSION, split.commission),
+            ("rider", CLEARING, RIDER_POOL, split.rider),
+            ("promo", PROMOTIONS, CLEARING, split.promo),
+        ];
+        let transfers: Vec<tb::Transfer> = legs
+            .into_iter()
+            .filter(|&(leg, .., amount)| leg != "promo" || amount > 0)
+            .map(|(leg, debit, credit, amount)| {
+                Ok(tb::Transfer {
+                    id: transfer_id(order, leg),
+                    debit_account_id: debit,
+                    credit_account_id: credit,
+                    amount: u128::try_from(amount).context("negative amount")?,
+                    ledger: LEDGER_INR,
+                    code: CODE_ORDER,
+                    flags: tb::TransferFlags::Pending,
+                    ..Default::default()
+                })
             })
-            .collect();
+            .collect::<anyhow::Result<_>>()?;
         self.create(&transfers).await
     }
 
-    fn settlements(order: OrderId, flag: tb::TransferFlags, suffix: &str) -> Vec<tb::Transfer> {
-        LEGS.iter()
+    /// The legs this order was held with: three, or four with a coupon.
+    async fn held_legs(&self, order: OrderId) -> anyhow::Result<Vec<&'static str>> {
+        let ids: Vec<u128> = LEGS.iter().map(|leg| transfer_id(order, leg)).collect();
+        let found = self.client.lookup_transfers(&ids).await?;
+        Ok(LEGS
+            .iter()
+            .zip(ids)
+            .filter(|(_, id)| found.iter().any(|t| t.id == *id))
+            .map(|(leg, _)| *leg)
+            .collect())
+    }
+
+    fn settlements(
+        order: OrderId,
+        legs: &[&str],
+        flag: tb::TransferFlags,
+        suffix: &str,
+    ) -> Vec<tb::Transfer> {
+        legs.iter()
             .map(|leg| tb::Transfer {
                 id: transfer_id(order, &format!("{leg}.{suffix}")),
                 pending_id: transfer_id(order, leg),
@@ -135,13 +167,21 @@ impl Ledger {
 
     /// The order was delivered: the held money settles.
     pub async fn post(&self, order: OrderId) -> anyhow::Result<()> {
-        let t = Self::settlements(order, tb::TransferFlags::PostPendingTransfer, "post");
+        let legs = self.held_legs(order).await?;
+        if legs.is_empty() {
+            bail!("order {} was never held", order.0);
+        }
+        let t = Self::settlements(order, &legs, tb::TransferFlags::PostPendingTransfer, "post");
         self.create(&t).await
     }
 
     /// The order was cancelled: the hold is released. Fails if already posted.
     pub async fn void(&self, order: OrderId) -> anyhow::Result<()> {
-        let t = Self::settlements(order, tb::TransferFlags::VoidPendingTransfer, "void");
+        let legs = self.held_legs(order).await?;
+        if legs.is_empty() {
+            bail!("order {} was never held", order.0);
+        }
+        let t = Self::settlements(order, &legs, tb::TransferFlags::VoidPendingTransfer, "void");
         self.create(&t).await
     }
 

@@ -235,6 +235,7 @@ pub fn AdminPage() -> impl IntoView {
             }}
             {move || error.get().map(|m| view! { <ErrorLine message=m/> })}
             <HeldOrders/>
+            <super::coupons::Coupons/>
             <Flags/>
         </section>
     }

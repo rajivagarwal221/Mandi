@@ -153,9 +153,13 @@ pub fn OrderPage() -> impl IntoView {
                             </ul>
                             <dl class="bill">
                                 <dt>"Items"</dt><dd>{money::rupees(o.subtotal_paise)}</dd>
-                                <dt>"Delivery, set by the shop"</dt><dd>{money::rupees(o.delivery_paise)}</dd>
-                                {(o.total_paise != o.subtotal_paise + o.delivery_paise).then(|| view! {
-                                    <dt>"Other fees"</dt><dd>{money::rupees(o.total_paise - o.subtotal_paise - o.delivery_paise)}</dd>
+                                <dt>"Delivery"</dt><dd>{money::rupees(o.delivery_paise)}</dd>
+                                {(o.discount_paise > 0).then(|| view! {
+                                    <dt class="save">{format!("Coupon {}, paid by Mandi", o.coupon_code.clone().unwrap_or_default())}</dt>
+                                    <dd class="save">{format!("−{}", money::rupees(o.discount_paise))}</dd>
+                                })}
+                                {(o.total_paise != o.subtotal_paise + o.delivery_paise - o.discount_paise).then(|| view! {
+                                    <dt>"Other fees"</dt><dd>{money::rupees(o.total_paise - o.subtotal_paise - o.delivery_paise + o.discount_paise)}</dd>
                                 })}
                                 <dt class="total">{if paid { "You paid" } else { "You pay" }}</dt>
                                 <dd class="total">{money::rupees(o.total_paise)}</dd>

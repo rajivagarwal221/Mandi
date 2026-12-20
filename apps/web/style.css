@@ -356,3 +356,20 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .star { width: 48px; min-height: 48px; padding: 0; border-radius: 14px; background: var(--sand); color: #c3cbd9; font-size: 1.6rem; line-height: 1; }
 .star.lit { background: #fff4d6; color: #f59e0b; }
 
+/* Coupons: offer chips, the code box, and the saving on the bill. */
+.offers { list-style: none; margin: 0; padding: 0 0 4px; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.offers::-webkit-scrollbar { display: none; }
+.offer {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 168px; max-width: 220px;
+  padding: 10px 12px; text-align: left; border-radius: 14px; border: 1.5px dashed #93c5fd;
+  background: var(--brand-soft); color: var(--ink); font-weight: 500; font-size: .82rem; line-height: 1.3;
+}
+.offer strong { color: var(--accent); font-size: .9rem; letter-spacing: .04em; }
+.offer[aria-pressed="true"] { border-style: solid; border-color: var(--brand); background: #dbe6ff; }
+.couponbox input { text-transform: uppercase; }
+.applied { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0; padding: 10px 12px; border-radius: 12px; background: #dcfce7; color: #14532d; font-weight: 700; }
+.applied button.link { color: #14532d; text-decoration: underline; min-height: 40px; }
+.bill .save { color: var(--good); font-weight: 700; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.stack label.check { flex-direction: row; align-items: center; gap: 10px; font-weight: 500; }
+.stack label.check input { flex: none; width: 22px; height: 22px; }

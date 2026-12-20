@@ -285,9 +285,38 @@ pub struct CartView {
     pub lines: Vec<CartLine>,
     pub subtotal_paise: i64,
     pub delivery_paise: i64,
+    /// Off the total from a coupon, paid by Mandi.
+    #[serde(default)]
+    pub discount_paise: i64,
     pub total_paise: i64,
+    /// The coupon the cart was priced with, once the server accepted it.
+    #[serde(default)]
+    pub coupon: Option<String>,
+    /// Why the coupon asked for can't be used.
+    #[serde(default)]
+    pub coupon_error: Option<Problem>,
 }
 
+/// An error the server reports inside a successful reply.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Problem {
+    pub message: String,
+}
+
+/// A coupon: customers see the running ones; admins see them all.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Offer {
+    pub code: String,
+    pub percent_off: i64,
+    pub max_off_paise: i64,
+    pub min_subtotal_paise: i64,
+    pub free_delivery: bool,
+    pub ends_at: String,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub uses: i64,
+}
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct OrderLine {
@@ -303,6 +332,10 @@ pub struct Order {
     pub status: String,
     pub subtotal_paise: i64,
     pub delivery_paise: i64,
+    #[serde(default)]
+    pub discount_paise: i64,
+    #[serde(default)]
+    pub coupon_code: Option<String>,
     pub total_paise: i64,
     pub payment_url: Option<String>,
     pub drop_off: Option<DropOff>,

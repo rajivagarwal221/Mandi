@@ -1,7 +1,7 @@
 //! TigerBeetle owns every balance (design §6 row 13, §7.2).
 
 use adapters::ledger::{Balance, Ledger};
-use domain::{OrderId, ShopId, split};
+use domain::{OrderId, ShopId, split, split_with_promo};
 
 fn ledger() -> Ledger {
     Ledger::connect(&std::env::var("TB_ADDRESS").unwrap()).unwrap()
@@ -93,4 +93,38 @@ async fn void_if_held_is_fine_with_no_hold() {
             posted: 0
         }
     );
+}
+
+#[tokio::test]
+async fn a_coupon_order_pays_the_shop_in_full_and_settles_every_leg() {
+    let tb = ledger();
+    let (shop, order) = (ShopId::new(), OrderId::new());
+    tb.ensure_accounts(shop).await.unwrap();
+    // ₹100 off items plus free delivery: the customer pays ₹320, not ₹480.
+    let s = split_with_promo(45_000, 13_000);
+    tb.hold(order, shop, s).await.unwrap();
+    tb.post(order).await.unwrap();
+    assert_eq!(
+        tb.shop_balance(shop).await.unwrap(),
+        Balance {
+            pending: 0,
+            posted: 40_500
+        }
+    );
+    // Posting again is a no-op, and a posted order can't be voided.
+    tb.post(order).await.unwrap();
+    assert!(tb.void(order).await.is_err());
+}
+
+#[tokio::test]
+async fn a_coupon_order_voids_every_leg() {
+    let tb = ledger();
+    let (shop, order) = (ShopId::new(), OrderId::new());
+    tb.ensure_accounts(shop).await.unwrap();
+    tb.hold(order, shop, split_with_promo(45_000, 3_000))
+        .await
+        .unwrap();
+    tb.void_if_held(order).await.unwrap();
+    assert_eq!(tb.shop_balance(shop).await.unwrap(), Balance::default());
+    assert!(tb.post(order).await.is_err());
 }

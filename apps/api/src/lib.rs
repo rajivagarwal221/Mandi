@@ -117,6 +117,15 @@ pub fn router(state: AppState) -> Router {
             "/me/phone",
             post(routes::social::verify_phone).delete(routes::social::remove_phone),
         )
+        .route("/coupons", get(routes::coupons::running))
+        .route(
+            "/admin/coupons",
+            get(routes::coupons::all).post(routes::coupons::create),
+        )
+        .route(
+            "/admin/coupons/{code}/active",
+            put(routes::coupons::set_active),
+        )
         .route("/admin/holds", get(routes::holds::list))
         .route("/admin/holds/{oid}/approve", post(routes::holds::approve))
         .route("/admin/holds/{oid}/reject", post(routes::holds::reject))
