@@ -20,6 +20,7 @@ fn product(shop: ShopId, title: &str) -> Product {
         title: title.to_owned(),
         description: "Fresh".to_owned(),
         price_paise: 45_000,
+        mrp_paise: None,
         attributes: BTreeMap::from([("colour".to_owned(), "red".to_owned())]),
         images: vec![],
         updated_at: mongo::now(),

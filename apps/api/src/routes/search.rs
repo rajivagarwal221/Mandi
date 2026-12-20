@@ -124,6 +124,7 @@ mod tests {
             shop_id: ShopId::new(),
             title: title.into(),
             price_paise: 1,
+            mrp_paise: None,
             image: None,
         });
         let got = merge(vec![a.clone(), b.clone()], vec![c, b]);

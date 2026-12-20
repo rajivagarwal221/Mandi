@@ -12,8 +12,8 @@ use axum::{
     http::StatusCode,
 };
 use domain::{
-    Attributes, Description, DomainError, Event, PRODUCT_DELETED, PRODUCT_UPSERTED, Permission,
-    PricePaise, Product, ProductDeleted, ProductId, ProductTitle,
+    Attributes, Description, DomainError, Event, Mrp, PRODUCT_DELETED, PRODUCT_UPSERTED,
+    Permission, PricePaise, Product, ProductDeleted, ProductId, ProductTitle,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -34,6 +34,8 @@ pub struct NewProduct {
     description: String,
     price_paise: i64,
     #[serde(default)]
+    mrp_paise: Option<i64>,
+    #[serde(default)]
     attributes: BTreeMap<String, String>,
 }
 
@@ -43,6 +45,8 @@ pub struct ProductPatch {
     title: Option<String>,
     description: Option<String>,
     price_paise: Option<i64>,
+    /// 0 removes the MRP.
+    mrp_paise: Option<i64>,
     attributes: Option<BTreeMap<String, String>>,
 }
 
@@ -58,6 +62,7 @@ fn invalid(e: DomainError) -> ApiError {
         DomainError::InvalidTitle => "invalid_title",
         DomainError::DescriptionTooLong => "description_too_long",
         DomainError::InvalidPrice => "invalid_price",
+        DomainError::InvalidMrp => "invalid_mrp",
         _ => "invalid_attributes",
     })
 }
@@ -96,6 +101,7 @@ pub async fn create(
 ) -> Result<(StatusCode, Json<Product>), ApiError> {
     require(&state, shop, user.id, Permission::ManageCatalog).await?;
     let cat = catalog(&state)?;
+    let price = PricePaise::new(body.price_paise).map_err(invalid)?;
     let product = Product {
         id: ProductId::new(),
         shop_id: shop,
@@ -107,7 +113,12 @@ pub async fn create(
             .map_err(invalid)?
             .as_str()
             .to_owned(),
-        price_paise: PricePaise::new(body.price_paise).map_err(invalid)?.get(),
+        price_paise: price.get(),
+        mrp_paise: body
+            .mrp_paise
+            .map(|m| Mrp::new(m, price).map(Mrp::get))
+            .transpose()
+            .map_err(invalid)?,
         attributes: Attributes::parse(body.attributes)
             .map_err(invalid)?
             .into_inner(),
@@ -149,6 +160,17 @@ pub async fn update(
     }
     if let Some(price) = patch.price_paise {
         p.price_paise = PricePaise::new(price).map_err(invalid)?.get();
+    }
+    match patch.mrp_paise {
+        Some(0) => p.mrp_paise = None,
+        Some(m) => p.mrp_paise = Some(m),
+        None => {}
+    }
+    // Checked against the final price, so lowering the MRP or raising the
+    // price can't leave a "discount" that isn't one.
+    if let Some(m) = p.mrp_paise {
+        let price = PricePaise::new(p.price_paise).map_err(invalid)?;
+        Mrp::new(m, price).map_err(invalid)?;
     }
     if let Some(a) = patch.attributes {
         p.attributes = Attributes::parse(a).map_err(invalid)?.into_inner();

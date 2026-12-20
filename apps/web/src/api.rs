@@ -24,6 +24,9 @@ pub struct Product {
     pub title: String,
     pub description: String,
     pub price_paise: i64,
+    /// The printed MRP, always above the price; `None` when the shop gave none.
+    #[serde(default)]
+    pub mrp_paise: Option<i64>,
     pub images: Vec<String>,
 }
 
@@ -33,6 +36,9 @@ pub struct Hit {
     pub shop_id: String,
     pub title: String,
     pub price_paise: i64,
+    /// The printed MRP, always above the price; `None` when the shop gave none.
+    #[serde(default)]
+    pub mrp_paise: Option<i64>,
     pub image: Option<String>,
     /// False when it is only close in meaning.
     pub by_words: bool,
@@ -45,6 +51,9 @@ pub struct StoreProduct {
     pub title: String,
     pub description: String,
     pub price_paise: i64,
+    /// The printed MRP, always above the price; `None` when the shop gave none.
+    #[serde(default)]
+    pub mrp_paise: Option<i64>,
     pub images: Vec<String>,
     pub stock: i64,
 }
@@ -57,6 +66,15 @@ pub struct StoreShop {
     pub location: Option<Point>,
     /// The zones it delivers in.
     pub zones: Vec<Area>,
+    #[serde(default)]
+    pub rating: Rating,
+}
+
+/// A shop's stars: the average of `count` ratings from delivered orders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+pub struct Rating {
+    pub average: f64,
+    pub count: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -270,6 +288,7 @@ pub struct CartView {
     pub total_paise: i64,
 }
 
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct OrderLine {
     pub title: String,
@@ -377,6 +396,11 @@ pub async fn get<T: DeserializeOwned>(path: &str) -> Result<T, ApiError> {
 
 pub async fn post<B: Serialize, T: DeserializeOwned>(path: &str, body: &B) -> Result<T, ApiError> {
     let req = Request::post(path).json(body).map_err(unreachable)?;
+    read(req.send().await.map_err(unreachable)?).await
+}
+
+pub async fn patch<B: Serialize, T: DeserializeOwned>(path: &str, body: &B) -> Result<T, ApiError> {
+    let req = Request::patch(path).json(body).map_err(unreachable)?;
     read(req.send().await.map_err(unreachable)?).await
 }
 

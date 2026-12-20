@@ -1,11 +1,12 @@
 //! PostgreSQL: owner of users, shops, shop memberships, stock, orders, delivery
-//! zones, riders, deliveries, counter sales and the outbox.
+//! zones, riders, deliveries, counter sales, ratings and the outbox.
 
 pub mod counter;
 pub mod deliveries;
 pub mod holds;
 pub mod inbox;
 pub mod orders;
+pub mod ratings;
 pub mod refunds;
 pub mod riders;
 pub mod shops;

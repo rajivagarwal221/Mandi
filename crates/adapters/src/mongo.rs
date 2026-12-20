@@ -29,6 +29,9 @@ struct ProductDoc {
     title: String,
     description: String,
     price_paise: i64,
+    /// Missing on products saved before MRPs existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mrp_paise: Option<i64>,
     attributes: BTreeMap<String, String>,
     images: Vec<String>,
     updated_at: bson::DateTime,
@@ -42,6 +45,7 @@ impl From<&Product> for ProductDoc {
             title: p.title.clone(),
             description: p.description.clone(),
             price_paise: p.price_paise,
+            mrp_paise: p.mrp_paise,
             attributes: p.attributes.clone(),
             images: p.images.clone(),
             updated_at: bson::DateTime::from_millis(p.updated_at.timestamp_millis()),
@@ -59,6 +63,7 @@ impl TryFrom<ProductDoc> for Product {
             title: d.title,
             description: d.description,
             price_paise: d.price_paise,
+            mrp_paise: d.mrp_paise,
             attributes: d.attributes,
             images: d.images,
             updated_at: DateTime::from_timestamp_millis(d.updated_at.timestamp_millis())

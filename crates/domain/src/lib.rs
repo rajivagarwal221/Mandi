@@ -33,7 +33,7 @@ pub use order::{
 };
 pub use phone::Phone;
 pub use product::{
-    Attributes, Description, PricePaise, Product, ProductDeleted, ProductId, ProductTitle,
+    Attributes, Description, Mrp, PricePaise, Product, ProductDeleted, ProductId, ProductTitle,
 };
 pub use query::{Budget, GLOSSARY, split_budget, to_english};
 pub use role::{Permission, Role};

@@ -20,6 +20,7 @@ fn product(title: &str, description: &str) -> Product {
         title: title.to_owned(),
         description: description.to_owned(),
         price_paise: 45_000,
+        mrp_paise: None,
         attributes: BTreeMap::from([("colour".to_owned(), "red".to_owned())]),
         images: vec!["products/x/1.png".to_owned()],
         updated_at: chrono::Utc::now(),

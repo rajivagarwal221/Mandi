@@ -13,6 +13,8 @@ pub struct SearchHit {
     pub shop_id: ShopId,
     pub title: String,
     pub price_paise: i64,
+    #[serde(default)]
+    pub mrp_paise: Option<i64>,
     pub image: Option<String>,
 }
 
@@ -23,6 +25,8 @@ struct SearchDoc {
     title: String,
     description: String,
     price_paise: i64,
+    #[serde(default)]
+    mrp_paise: Option<i64>,
     image: Option<String>,
     attribute_values: Vec<String>,
 }
@@ -35,6 +39,7 @@ impl From<&Product> for SearchDoc {
             title: p.title.clone(),
             description: p.description.clone(),
             price_paise: p.price_paise,
+            mrp_paise: p.mrp_paise,
             image: p.images.first().cloned(),
             attribute_values: p.attributes.values().cloned().collect(),
         }
@@ -165,6 +170,7 @@ impl SearchIndex {
                 shop_id: h.result.shop_id,
                 title: h.result.title,
                 price_paise: h.result.price_paise,
+                mrp_paise: h.result.mrp_paise,
                 image: h.result.image,
             })
             .collect())

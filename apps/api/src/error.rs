@@ -75,6 +75,11 @@ fn message(code: &str) -> &'static str {
         "invalid_title" => "Product name must be 1 to 120 characters.",
         "description_too_long" => "Description must be at most 2000 characters.",
         "invalid_price" => "Price must be between ₹0.01 and ₹1,00,000.",
+        "invalid_mrp" => {
+            "MRP must be more than the price, and at most ₹1,00,000. Leave it empty if there is none."
+        }
+        "invalid_stars" => "Choose 1 to 5 stars.",
+        "not_delivered" => "You can rate the shop once this order is delivered.",
         "invalid_attributes" => "Up to 20 details; names 1 to 40 characters, values up to 200.",
         "invalid_image" => "Upload a JPEG, PNG or WebP photo.",
         "image_too_large" => "Photos must be 5 MB or smaller.",

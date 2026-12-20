@@ -1,10 +1,15 @@
 //! The customer's orders: what was bought, whether it's paid, and cancelling.
 
-use leptos::prelude::*;
+use leptos::{prelude::*, task::spawn_local};
 use leptos_router::hooks::use_params_map;
+use serde_json::json;
 
 use super::{ErrorLine, Notice, track::Tracker};
-use crate::{api, money};
+use crate::{
+    api, haptics,
+    icons::{Glyph, Icon},
+    money,
+};
 
 /// "awaiting_payment" → words a person reads.
 pub fn status_label(status: &str) -> &'static str {
@@ -19,6 +24,30 @@ pub fn status_label(status: &str) -> &'static str {
         _ => "Unknown",
     }
 }
+
+/// The colour of a status pill: waiting, moving, done or stopped.
+fn tone(status: &str) -> &'static str {
+    match status {
+        "awaiting_payment" | "held" => "status wait",
+        "paid" | "out_for_delivery" => "status moving",
+        "delivered" => "status good",
+        _ => "status off",
+    }
+}
+
+/// How far along an order is, out of the four steps, or `None` for an order
+/// that stopped.
+fn step(status: &str) -> Option<usize> {
+    match status {
+        "awaiting_payment" | "held" => Some(0),
+        "paid" => Some(1),
+        "out_for_delivery" => Some(2),
+        "delivered" => Some(3),
+        _ => None,
+    }
+}
+
+const STEPS: [&str; 4] = ["Placed", "Paid", "On the way", "Delivered"];
 
 #[component]
 pub fn OrdersPage() -> impl IntoView {
@@ -36,15 +65,20 @@ pub fn OrdersPage() -> impl IntoView {
                     view! { <Notice>"No orders yet. " <a href="/">"Find something to buy"</a></Notice> }.into_any()
                 }
                 Some(Ok(list)) => view! {
-                    <ul class="list">
-                        {list.into_iter().map(|o| view! {
-                            <li class="line">
-                                <a class="grow" href=format!("/orders/{}", o.id)>
-                                    {o.lines.first().map(|l| l.title.clone()).unwrap_or_default()}
-                                    {(o.lines.len() > 1).then(|| format!(" + {} more", o.lines.len() - 1))}
+                    <ul class="cards">
+                        {list.into_iter().enumerate().map(|(i, o)| view! {
+                            <li class="rise" style=format!("animation-delay:{}ms", 30 * i.min(10))>
+                                <a class="rowcard" href=format!("/orders/{}", o.id)>
+                                    <span class="badge"><Glyph icon=Icon::Bag/></span>
+                                    <span class="grow">
+                                        <strong>
+                                            {o.lines.first().map(|l| l.title.clone()).unwrap_or_default()}
+                                            {(o.lines.len() > 1).then(|| format!(" + {} more", o.lines.len() - 1))}
+                                        </strong>
+                                        <span class=tone(&o.status)>{status_label(&o.status)}</span>
+                                    </span>
+                                    <span class="amount">{money::rupees(o.total_paise)}</span>
                                 </a>
-                                <span class="tag">{status_label(&o.status)}</span>
-                                <span>{money::rupees(o.total_paise)}</span>
                             </li>
                         }).collect_view()}
                     </ul>
@@ -85,9 +119,19 @@ pub fn OrderPage() -> impl IntoView {
                     let can_cancel = matches!(o.status.as_str(), "held" | "awaiting_payment" | "paid");
                     let refund_note = o.status == "paid";
                     let tracked = matches!(o.status.as_str(), "paid" | "out_for_delivery" | "delivered");
+                    let paid = tracked;
                     view! {
-                        <h1>"Order " {o.id.chars().take(8).collect::<String>()}</h1>
-                        <p class="price">{status_label(&o.status)}</p>
+                        <div class="sheet rise">
+                            <p class="muted">"Order " {o.id.chars().take(8).collect::<String>()}</p>
+                            <h1>{status_label(&o.status)}</h1>
+                            {step(&o.status).map(|at| view! {
+                                <ol class="steps" aria-label="Progress">
+                                    {STEPS.iter().enumerate().map(|(i, name)| view! {
+                                        <li class:reached=i <= at aria-current=(i == at).then_some("step")>{*name}</li>
+                                    }).collect_view()}
+                                </ol>
+                            })}
+                        </div>
                         {(o.status == "held").then(|| view! {
                             <p class="muted">"Some orders get a quick look before payment. You haven't been charged. Come back here to pay once it's approved, usually within a day."</p>
                         })}
@@ -97,16 +141,26 @@ pub fn OrderPage() -> impl IntoView {
                         {(o.drop_off.is_some() && tracked).then(|| view! {
                             <Tracker order_id=o.id.clone() status=o.status.clone() moved=moved/>
                         })}
-                        <ul class="list">
-                            {o.lines.into_iter().map(|l| view! {
-                                <li class="line">
-                                    <span class="grow">{l.title} " × " {l.qty}</span>
-                                    <span>{money::rupees(l.price_paise * l.qty)}</span>
-                                </li>
-                            }).collect_view()}
-                        </ul>
-                        <p class="muted">"Items " {money::rupees(o.subtotal_paise)} " + delivery " {money::rupees(o.delivery_paise)}</p>
-                        <p class="price">"Total " {money::rupees(o.total_paise)}</p>
+                        <div class="panel">
+                            <h2>"What you ordered"</h2>
+                            <ul class="list">
+                                {o.lines.into_iter().map(|l| view! {
+                                    <li class="line">
+                                        <span class="grow">{l.title} " × " {l.qty}</span>
+                                        <span>{money::rupees(l.price_paise * l.qty)}</span>
+                                    </li>
+                                }).collect_view()}
+                            </ul>
+                            <dl class="bill">
+                                <dt>"Items"</dt><dd>{money::rupees(o.subtotal_paise)}</dd>
+                                <dt>"Delivery, set by the shop"</dt><dd>{money::rupees(o.delivery_paise)}</dd>
+                                {(o.total_paise != o.subtotal_paise + o.delivery_paise).then(|| view! {
+                                    <dt>"Other fees"</dt><dd>{money::rupees(o.total_paise - o.subtotal_paise - o.delivery_paise)}</dd>
+                                })}
+                                <dt class="total">{if paid { "You paid" } else { "You pay" }}</dt>
+                                <dd class="total">{money::rupees(o.total_paise)}</dd>
+                            </dl>
+                        </div>
                         <div class="row">
                             {(o.status == "awaiting_payment").then(|| o.payment_url.clone()).flatten().map(|url| view! {
                                 <a class="button" href=url>"Pay now"</a>
@@ -118,7 +172,8 @@ pub fn OrderPage() -> impl IntoView {
                                 </button>
                             })}
                         </div>
-                        <p><a href=format!("/store/{}", o.shop_id)>"Back to the shop"</a></p>
+                        {(o.status == "delivered").then(|| view! { <Rate order_id=o.id.clone()/> })}
+                        <p><a class="button secondary" href=format!("/store/{}", o.shop_id)>"Back to the shop"</a></p>
                     }.into_any()
                 }
             }}
@@ -127,5 +182,69 @@ pub fn OrderPage() -> impl IntoView {
                 _ => None,
             }}
         </section>
+    }
+}
+
+#[derive(Clone, serde::Deserialize)]
+struct Stars {
+    stars: Option<i16>,
+}
+
+/// 1 to 5 stars for the shop, once the order has arrived. Tapping again
+/// changes them.
+#[component]
+fn Rate(order_id: String) -> impl IntoView {
+    let path = format!("/orders/{order_id}/rating");
+    let given = RwSignal::new(None::<i16>);
+    let error = RwSignal::new(None::<String>);
+    let saved = RwSignal::new(false);
+    {
+        let path = path.clone();
+        spawn_local(async move {
+            // Unknown stays unset; they can still rate.
+            if let Ok(s) = api::get::<Stars>(&path).await {
+                given.set(s.stars);
+            }
+        });
+    }
+    let pick = move |n: i16| {
+        let path = path.clone();
+        let before = given.get_untracked();
+        given.set(Some(n));
+        error.set(None);
+        saved.set(false);
+        spawn_local(async move {
+            match api::put(&path, &json!({ "stars": n })).await {
+                Ok(()) => {
+                    haptics::done();
+                    saved.set(true);
+                }
+                Err(e) => {
+                    haptics::stop();
+                    given.set(before);
+                    error.set(Some(e.message));
+                }
+            }
+        });
+    };
+    view! {
+        <div class="panel stack">
+            <h2>"How was the shop?"</h2>
+            <div class="starrow" role="radiogroup" aria-label="Rate the shop">
+                {(1..=5).map(|n: i16| {
+                    let pick = pick.clone();
+                    view! {
+                        <button type="button" role="radio" class="star"
+                            class:lit=move || given.get().is_some_and(|g| g >= n)
+                            aria-checked=move || (given.get() == Some(n)).to_string()
+                            aria-label=format!("{n} star{}", if n == 1 { "" } else { "s" })
+                            on:click=move |_| pick(n)>"★"</button>
+                    }
+                }).collect_view()}
+            </div>
+            <p class="muted">"Only people whose order arrived can rate. Other customers see the average."</p>
+            {move || saved.get().then(|| view! { <p class="done" role="status">"Thanks, your rating is saved."</p> })}
+            {move || error.get().map(|m| view! { <ErrorLine message=m/> })}
+        </div>
     }
 }

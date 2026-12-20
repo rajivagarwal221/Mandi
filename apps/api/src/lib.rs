@@ -148,6 +148,10 @@ pub fn router(state: AppState) -> Router {
         .route("/orders/{oid}/tracking", get(routes::orders::tracking))
         .route("/orders/{oid}/cancel", post(routes::orders::cancel_mine))
         .route(
+            "/orders/{oid}/rating",
+            get(routes::orders::my_rating).put(routes::orders::rate),
+        )
+        .route(
             "/payments/razorpay/callback",
             get(routes::payments::callback),
         )

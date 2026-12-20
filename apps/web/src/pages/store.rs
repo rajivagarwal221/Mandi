@@ -4,9 +4,10 @@ use leptos::{prelude::*, task::spawn_local};
 use leptos_router::hooks::use_params_map;
 use serde_json::json;
 
-use super::{ErrorLine, Notice, Photo, friends::ShareShop};
+use super::{ErrorLine, Notice, OffTag, Photo, Price, friends::ShareShop};
 use crate::{
-    api,
+    api, haptics,
+    icons::{Glyph, Icon},
     map::{Map, Pin, Point, Scene, locate},
     money,
 };
@@ -31,8 +32,14 @@ pub fn StorePage() -> impl IntoView {
         spawn_local(async move {
             match api::put(&path, &json!({ "product_id": pid, "qty": qty })).await {
                 Ok(()) => cart.refetch(),
-                Err(e) if e.status == 401 => error.set(Some("Log in to add to your cart.".into())),
-                Err(e) => error.set(Some(e.message)),
+                Err(e) => {
+                    haptics::stop();
+                    error.set(Some(if e.status == 401 {
+                        "Log in to add to your cart.".into()
+                    } else {
+                        e.message
+                    }));
+                }
             }
         });
     });
@@ -49,8 +56,29 @@ pub fn StorePage() -> impl IntoView {
                 None => view! { <Notice>"Loading shop…"</Notice> }.into_any(),
                 Some(Err(e)) => view! { <ErrorLine message=e.message/> }.into_any(),
                 Some(Ok(s)) => view! {
-                    <h1>{s.shop.name.clone()}</h1>
-                    <ShareShop id=s.shop.id.clone() name=s.shop.name.clone()/>
+                    <div class="hero" aria-hidden="true"><Glyph icon=Icon::Store/></div>
+                    <div class="shophead rise">
+                        <h1>{s.shop.name.clone()}</h1>
+                        <div class="chips">
+                            {if s.shop.location.is_some() {
+                                view! { <span class="chip open">"Delivers nearby"</span> }.into_any()
+                            } else {
+                                view! { <span class="chip">"Not delivering yet"</span> }.into_any()
+                            }}
+                            {if s.shop.rating.count > 0 {
+                                view! {
+                                    <span class="chip stars" aria-label=format!("Rated {:.1} out of 5 by {} customers", s.shop.rating.average, s.shop.rating.count)>
+                                        "★ " {format!("{:.1}", s.shop.rating.average)}
+                                        <span class="muted">{format!(" ({})", s.shop.rating.count)}</span>
+                                    </span>
+                                }.into_any()
+                            } else {
+                                view! { <span class="chip">"No ratings yet"</span> }.into_any()
+                            }}
+                            <span class="chip">{things(s.products.len())}</span>
+                        </div>
+                        <ShareShop id=s.shop.id.clone() name=s.shop.name.clone()/>
+                    </div>
                     {move || error.get().map(|m| view! {
                         <p class="error" role="alert">{m} " " <a href="/login">"Log in"</a></p>
                     })}
@@ -59,24 +87,37 @@ pub fn StorePage() -> impl IntoView {
                     } else {
                         view! {
                             <ul class="grid">
-                                {s.products.into_iter().map(|p| {
-                                    let pid = p.id.clone();
-                                    let pid2 = p.id.clone();
+                                {s.products.into_iter().enumerate().map(|(i, p)| {
                                     let stock = p.stock;
+                                    let pid = StoredValue::new(p.id.clone());
+                                    let qty = move || pid.with_value(|id| in_cart(id));
+                                    let set = move |n: u32| set_qty.run((pid.get_value(), n));
+                                    let title = p.title.clone();
                                     view! {
-                                        <li class="card">
-                                            <Photo key=p.images.first().cloned() alt=p.title.clone()/>
+                                        <li class="card rise" style=format!("animation-delay:{}ms", 30 * i.min(10))>
+                                            <div class="pic" class:gone=stock <= 0>
+                                                <Photo key=p.images.first().cloned() alt=p.title.clone()/>
+                                                <OffTag price=p.price_paise mrp=p.mrp_paise/>
+                                                {(stock <= 0).then(|| view! { <span class="soldout">"Out of stock"</span> })}
+                                            </div>
                                             <h3>{p.title}</h3>
-                                            <p class="price">{money::rupees(p.price_paise)}</p>
-                                            <p class="muted">{if stock > 0 { format!("{stock} in stock") } else { "Out of stock".into() }}</p>
-                                            <button
-                                                disabled={move || stock <= i64::from(in_cart(&pid)) || in_cart(&pid) >= 99}
-                                                on:click=move |_| set_qty.run((pid2.clone(), in_cart(&pid2) + 1))>
-                                                {let pid = p.id.clone(); move || match in_cart(&pid) {
-                                                    0 => "Add to cart".to_owned(),
-                                                    n => format!("Add one more ({n})"),
+                                            {(!p.description.trim().is_empty()).then(|| view! {
+                                                <p class="desc">{p.description.clone()}</p>
+                                            })}
+                                            {(stock > 0).then(|| view! { <p class="muted">{format!("{stock} in stock")}</p> })}
+                                            <div class="foot">
+                                                <Price price=p.price_paise mrp=p.mrp_paise/>
+                                                {move || match qty() {
+                                                    0 => view! {
+                                                        <button class="add" disabled=stock <= 0
+                                                            aria-label=format!("Add {title} to cart")
+                                                            on:click=move |_| set(1)>
+                                                            "Add" <Glyph icon=Icon::Plus/>
+                                                        </button>
+                                                    }.into_any(),
+                                                    n => view! { <Stepper qty=n stock=stock set=Callback::new(set)/> }.into_any(),
                                                 }}
-                                            </button>
+                                            </div>
                                         </li>
                                     }
                                 }).collect_view()}
@@ -118,12 +159,13 @@ fn CartPanel(
             let next = c
                 .payment_url
                 .unwrap_or_else(|| format!("/orders/{}", c.order.id));
+            haptics::done();
             let _ = window().location().set_href(&next);
         }
     });
 
     view! {
-        <div class="panel stack">
+        <div class="panel stack" id="cart">
             <h2>"Your cart"</h2>
             {move || match cart.get() {
                 None => view! { <Notice>"Loading cart…"</Notice> }.into_any(),
@@ -136,24 +178,25 @@ fn CartPanel(
                 }
                 Some(Ok(c)) => view! {
                     <ul class="list">
-                        {c.lines.into_iter().map(|l| {
-                            let (minus, plus) = (l.product_id.clone(), l.product_id.clone());
+                        {c.lines.clone().into_iter().map(|l| {
+                            let pid = StoredValue::new(l.product_id.clone());
                             let qty = l.qty;
                             view! {
                                 <li class="line">
-                                    <span class="grow">{l.title} " × " {qty}</span>
-                                    <span>{money::rupees(l.price_paise * i64::from(qty))}</span>
-                                    <button class="secondary small" aria-label="One less"
-                                        on:click=move |_| set_qty.run((minus.clone(), qty - 1))>"−"</button>
-                                    <button class="secondary small" aria-label="One more"
-                                        disabled={i64::from(qty) >= l.stock || qty >= 99}
-                                        on:click=move |_| set_qty.run((plus.clone(), qty + 1))>"+"</button>
+                                    <span class="grow">{l.title}<br/>
+                                        <span class="muted">{money::rupees(l.price_paise * i64::from(qty))}</span>
+                                    </span>
+                                    <Stepper qty=qty stock=l.stock
+                                        set=Callback::new(move |n| set_qty.run((pid.get_value(), n)))/>
                                 </li>
                             }
                         }).collect_view()}
                     </ul>
-                    <p class="muted">"Items " {money::rupees(c.subtotal_paise)} " + delivery " {money::rupees(c.delivery_paise)}</p>
-                    <p class="price">"Total " {money::rupees(c.total_paise)}</p>
+                    <Bill cart=c.clone()/>
+                    <a class="cartbar" href="#cart" aria-label=format!("Your cart: {}, {}. Go to the cart", items(&c), money::rupees(c.total_paise))>
+                        <span>{items(&c)} " · " {money::rupees(c.total_paise)}</span>
+                        <span>"View cart" <Glyph icon=Icon::Arrow/></span>
+                    </a>
                     {shop.with_value(|s| match s.location {
                         None => view! {
                             <Notice>"This shop hasn't set its location yet, so it can't deliver."</Notice>
@@ -173,6 +216,49 @@ fn CartPanel(
                 _ => None,
             }}
         </div>
+    }
+}
+
+/// − n + for one thing in the cart. The + stops at what's on the shelf.
+#[component]
+fn Stepper(qty: u32, stock: i64, set: Callback<u32>) -> impl IntoView {
+    view! {
+        <span class="stepper pop">
+            <button aria-label="One less" on:click=move |_| set.run(qty - 1)>"−"</button>
+            <output aria-live="polite">{qty}</output>
+            <button aria-label="One more" disabled={i64::from(qty) >= stock || qty >= 99}
+                on:click=move |_| set.run(qty + 1)>"+"</button>
+        </span>
+    }
+}
+
+/// Every rupee, before payment. Anything the server adds beyond items and
+/// delivery shows here by amount, so nothing can appear only at payment.
+#[component]
+fn Bill(cart: api::CartView) -> impl IntoView {
+    let other = cart.total_paise - cart.subtotal_paise - cart.delivery_paise;
+    view! {
+        <dl class="bill">
+            <dt>"Items"</dt><dd>{money::rupees(cart.subtotal_paise)}</dd>
+            <dt>"Delivery, set by the shop"</dt><dd>{money::rupees(cart.delivery_paise)}</dd>
+            <dt>"Other fees"</dt><dd>{if other == 0 { "None".to_owned() } else { money::rupees(other) }}</dd>
+            <dt class="total">"You pay"</dt><dd class="total">{money::rupees(cart.total_paise)}</dd>
+        </dl>
+        <p class="muted">"This is every rupee. Nothing is added at payment, and nothing is ticked for you."</p>
+    }
+}
+
+fn items(c: &api::CartView) -> String {
+    match c.lines.iter().map(|l| l.qty).sum::<u32>() {
+        1 => "1 item".to_owned(),
+        n => format!("{n} items"),
+    }
+}
+
+fn things(n: usize) -> String {
+    match n {
+        1 => "1 thing for sale".to_owned(),
+        n => format!("{n} things for sale"),
     }
 }
 
@@ -216,3 +302,4 @@ fn DropOffPicker(
         {move || error.get().map(|m| view! { <ErrorLine message=m.to_owned()/> })}
     }
 }
+

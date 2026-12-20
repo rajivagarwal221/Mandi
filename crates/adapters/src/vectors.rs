@@ -67,6 +67,7 @@ impl Vectors {
     pub async fn upsert(&self, p: &Product, vector: Vec<f32>) -> anyhow::Result<()> {
         let payload = Payload::try_from(json!({
             "shop_id": p.shop_id, "title": p.title, "price_paise": p.price_paise,
+            "mrp_paise": p.mrp_paise,
             "image": p.images.first(),
         }))?;
         let point = PointStruct::new(p.id.0.to_string(), vector, payload);
@@ -149,6 +150,7 @@ fn hit(id: qdrant_client::qdrant::PointId, payload: HashMap<String, Value>) -> O
         shop_id: ShopId(Uuid::parse_str(&text("shop_id")?).ok()?),
         title: text("title")?,
         price_paise: payload.get("price_paise")?.as_integer()?,
+        mrp_paise: payload.get("mrp_paise").and_then(|v| v.as_integer()),
         image: text("image"),
     })
 }
